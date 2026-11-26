@@ -158,6 +158,7 @@ local LOCK = {
     ["NeoSolarized.nvim"] = { branch = "master", commit = "3c55ad358c062aa4879950c4f83b4deeac6b72df" },
     ["blink.cmp"] = { branch = "main", commit = "78336bc89ee5365633bcf754d93df01678b5c08f" },
     ["conform.nvim"] = { branch = "master", commit = "016802de402556da54c36bd7359b441266b01cdd" },
+    ["diffview.nvim"] = { branch = "main", commit = "5e8ea53418336be4b9a10600318cae8749063fdb" },
     ["friendly-snippets"] = { branch = "main", commit = "b2ea5c41a150ba72fb656eedb4ed0a86d138d945" },
     ["fzf-lua"] = { branch = "main", commit = "11357ee24a9f092b1db503237eb57e2a11e48434" },
     ["gitsigns.nvim"] = { branch = "main", commit = "4bcd99167c265f135886b282baad77afe06206b2" },
@@ -199,6 +200,9 @@ local SETTINGS = {
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
   ui2             = false,   -- Neovim 0.12's experimental message UI (no more "Press ENTER")
+  agent           = true,    -- <leader>a… keys that send code to an AI agent
+  agent_send      = "location", -- "location": file and lines; "code": the code itself too
+  agent_cmd       = "claude",  -- the agent <leader>aa runs when Neovim is not inside tmux
 
   -- Download sources. Point these at mirrors when GitHub or nodejs.org are
   -- slow or unreachable.
@@ -2157,6 +2161,41 @@ vim.api.nvim_create_autocmd("TextYankPost", {
   callback = function() vim.hl.on_yank({ timeout = 150 }) end,
 })
 
+-- Files another program changes (an AI agent, git, a formatter) show at once.
+-- :checktime compares each loaded file's time on disk with the buffer's; it
+-- runs every second, and also on entering Neovim or a buffer. A timer, not
+-- the system's file watching: that misses changes on some file systems (WSL
+-- on Windows drives, network shares). FileChangedShell decides instead of
+-- Neovim's blocking prompt: an unchanged buffer is reloaded; one with unsaved
+-- edits is kept, with a note on the two ways out. Neovim then records the new
+-- time, so the note comes once per change on disk.
+vim.api.nvim_create_autocmd("FileChangedShell", {
+  group = habits,
+  callback = function(ev)
+    local name = vim.fn.fnamemodify(ev.file, ":~:.")
+    if vim.v.fcs_reason == "deleted" then
+      vim.v.fcs_choice = ""
+      notify(("%s was deleted on disk; the buffer keeps its text (:w writes it back)."):format(name),
+        vim.log.levels.WARN)
+    elseif vim.bo[ev.buf].modified then
+      vim.v.fcs_choice = ""
+      notify(("%s changed on disk and you have unsaved edits: :e! loads the disk version, :w! keeps yours.")
+        :format(name), vim.log.levels.WARN)
+    else
+      vim.v.fcs_choice = "reload"
+    end
+  end,
+})
+local function check_disk()
+  -- Not while a command line or the command-line window is being typed in.
+  if vim.fn.getcmdwintype() ~= "" or vim.api.nvim_get_mode().mode:find("^[cr]") then return end
+  pcall(vim.cmd, "silent! checktime")
+end
+vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter" }, { group = habits, callback = check_disk })
+if not HEADLESS then
+  uv.new_timer():start(1000, 1000, vim.schedule_wrap(check_disk))
+end
+
 -- ============================================================================
 -- 7. Global keymaps
 -- ============================================================================
@@ -3518,6 +3557,191 @@ local function dap_continue()
   end)
 end
 
+-- ----------------------------------------------------------------------------
+-- 11a. Sending code to an AI agent
+-- ----------------------------------------------------------------------------
+-- An agent (Claude Code, Codex, …) runs in a terminal of its own. <leader>as
+-- pastes a reference to the code you are looking at into its prompt, and
+-- nothing more: no Enter, so you finish the request in your own words.
+-- Inside tmux the agent lives in another pane; outside tmux, in a terminal
+-- window here (<leader>aa).
+if SETTINGS.agent then
+  -- What to send: "path:L3-L9 " (the agent reads the file itself), and with
+  -- agent_send = "code" the lines as well, for an agent that should not
+  -- have to open the file. Without a selection: the file alone.
+  local function agent_text(l1, l2)
+    local name = vim.api.nvim_buf_get_name(0)
+    local path = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or nil
+    if not l1 then
+      if not path then return nil, "This buffer has no file to point the agent at." end
+      return path .. " "
+    end
+    if l1 > l2 then l1, l2 = l2, l1 end
+    local where = path and (path .. ":L" .. l1 .. (l2 > l1 and ("-L" .. l2) or ""))
+    if SETTINGS.agent_send ~= "code" then
+      if not where then return nil, "This buffer has no file; set agent_send = \"code\" to send the code itself." end
+      return where .. " "
+    end
+    local lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+    local fence = "```"
+    for _, l in ipairs(lines) do
+      while l:find(fence, 1, true) do fence = fence .. "`" end   -- code that holds ``` itself
+    end
+    return ("%s\n%s%s\n%s\n%s\n"):format(where or "", fence, vim.bo.filetype,
+      table.concat(lines, "\n"), fence):gsub("^\n", "")
+  end
+
+  -- tmux --------------------------------------------------------------------
+  -- The chosen pane is kept as an option of our own pane (@longhand_target),
+  -- so it lasts as long as this pane and needs no file.
+  local function tmux(args, stdin)
+    local r = vim.system(vim.list_extend({ "tmux" }, args), { text = true, stdin = stdin, timeout = 3000 }):wait()
+    return r.code == 0, vim.trim(r.stdout or ""), vim.trim(r.stderr or "")
+  end
+  local SELF = vim.env.TMUX_PANE
+  local function target()
+    local ok, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_target" })
+    if not ok or id == "" or id == SELF then return nil end
+    -- Closed since? (tmux answers for a missing pane too, with another one.)
+    local _, still = tmux({ "display", "-p", "-t", id, "#{pane_id}" })
+    if still ~= id then return nil end
+    return id
+  end
+  local function describe(id)
+    local _, s = tmux({ "display", "-p", "-t", id, "#{window_index}.#{pane_index} #{pane_current_command}" })
+    return s
+  end
+
+  -- tmux's own pane picker, the one prefix-q shows: big numbers on every pane
+  -- of this window; a digit or a mouse click on a pane chooses it, Esc gives
+  -- up. The text waits in a tmux buffer; the command tmux runs for the chosen
+  -- pane (%1 is its ID; %% would be replaced only once) remembers it and
+  -- pastes there, unless it is this pane. -p: as a bracketed paste, so the
+  -- agent sees one paste, not typing.
+  local function pick_and_paste(text)
+    if not tmux({ "load-buffer", "-b", "longhand", "-" }, text) then
+      return notify("tmux would not take the text.", vim.log.levels.ERROR)
+    end
+    tmux({ "display-panes", "-d", "0",
+      "if -F '#{!=:%1,#{pane_id}}' { set -p @longhand_target '%1' ; paste-buffer -p -d -b longhand -t '%1' }" })
+    vim.api.nvim_echo({ { "Choose the agent's pane: press its number (Esc cancels)." } }, false, {})
+  end
+
+  local function send_tmux(text)
+    local id = target()
+    if not id then return pick_and_paste(text) end
+    if not tmux({ "load-buffer", "-b", "longhand", "-" }, text)
+      or not tmux({ "paste-buffer", "-p", "-d", "-b", "longhand", "-t", id }) then
+      return notify("Could not paste into tmux pane " .. id .. ".", vim.log.levels.ERROR)
+    end
+    vim.api.nvim_echo({ { "Sent to " .. describe(id) } }, false, {})
+  end
+
+  -- Every pane but this one, from all windows: for an agent in a window not
+  -- on screen, or to change the pane chosen before.
+  local function choose_tmux()
+    local ok, out = tmux({ "list-panes", "-a", "-F",
+      "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command}\t#{pane_current_path}" })
+    if not ok then return notify("tmux did not list its panes.", vim.log.levels.ERROR) end
+    local panes = {}
+    for line in out:gmatch("[^\n]+") do
+      local p = vim.split(line, "\t", { plain = true })
+      if p[1] ~= SELF then panes[#panes + 1] = p end
+    end
+    if #panes == 0 then return notify("No other tmux pane: open one and start the agent there.", vim.log.levels.WARN) end
+    local cur = target()
+    vim.ui.select(panes, {
+      prompt = "Send to which pane?",
+      format_item = function(p)
+        return ("%s  %-10s %s%s"):format(p[2], p[3], vim.fn.fnamemodify(p[4], ":~"), p[1] == cur and "   (current)" or "")
+      end,
+    }, function(p)
+      if not p then return end
+      tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
+      vim.api.nvim_echo({ { "<leader>as now sends to " .. p[2] .. " " .. p[3] } }, false, {})
+    end)
+  end
+
+  -- Outside tmux: the agent in a terminal window on the right ---------------
+  -- The window can be closed and reopened; the agent keeps running in its
+  -- hidden buffer until Neovim exits or the agent does.
+  local agent = { buf = nil, win = nil }
+  local function agent_alive()
+    return agent.buf and vim.api.nvim_buf_is_valid(agent.buf)
+      and vim.fn.jobwait({ vim.bo[agent.buf].channel }, 0)[1] == -1
+  end
+  local function agent_show(focus)
+    if agent.win and vim.api.nvim_win_is_valid(agent.win) then
+      if focus then vim.api.nvim_set_current_win(agent.win); vim.cmd.startinsert() end
+      return
+    end
+    local from = vim.api.nvim_get_current_win()
+    vim.cmd("botright vsplit")
+    vim.cmd("vertical resize " .. math.max(60, math.floor(vim.o.columns * 0.4)))
+    agent.win = vim.api.nvim_get_current_win()
+    if agent_alive() then
+      vim.api.nvim_win_set_buf(agent.win, agent.buf)
+    else
+      local cmd = vim.split(SETTINGS.agent_cmd, " ", { trimempty = true })
+      agent.buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_win_set_buf(agent.win, agent.buf)
+      vim.fn.jobstart(cmd, { term = true })
+      vim.bo[agent.buf].bufhidden = "hide"
+    end
+    vim.wo[agent.win].number, vim.wo[agent.win].relativenumber = false, false
+    if focus then vim.cmd.startinsert() else vim.api.nvim_set_current_win(from) end
+  end
+  local function agent_toggle()
+    if agent.win and vim.api.nvim_win_is_valid(agent.win) then
+      return vim.api.nvim_win_close(agent.win, false)
+    end
+    local cmd = vim.split(SETTINGS.agent_cmd, " ", { trimempty = true })[1]
+    if not agent_alive() and not (cmd and exe(cmd)) then
+      return notify(("%s is not installed (or not on PATH); agent_cmd in SETTINGS names the agent.")
+        :format(cmd or "agent_cmd"), vim.log.levels.ERROR)
+    end
+    agent_show(true)
+  end
+  local function send_builtin(text)
+    if not agent_alive() then
+      return notify("No agent running here: <leader>aa starts it, then <leader>as sends.", vim.log.levels.WARN)
+    end
+    agent_show(false)
+    -- Put into the terminal buffer: Neovim passes it to the agent as a paste
+    -- (bracketed when the agent asked for it), as tmux's paste-buffer -p does.
+    vim.api.nvim_buf_call(agent.buf, function()
+      vim.api.nvim_put(vim.split(text, "\n", { plain = true }), "c", false, true)
+    end)
+    vim.api.nvim_echo({ { "Sent to the agent" } }, false, {})
+  end
+
+  -- Keys --------------------------------------------------------------------
+  local function send(l1, l2)
+    local text, why = agent_text(l1, l2)
+    if not text then return notify(why, vim.log.levels.WARN) end
+    if vim.bo.modified then
+      notify("Unsaved edits: the agent reads the file as it is on disk.", vim.log.levels.WARN)
+    end
+    if SELF then send_tmux(text) else send_builtin(text) end
+  end
+  map("n", "<leader>as", function() send() end, { desc = "Send this file to the agent" })
+  map("x", "<leader>as", function()
+    local l1, l2 = vim.fn.line("v"), vim.fn.line(".")
+    vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+    send(l1, l2)
+  end, { desc = "Send the selection to the agent" })
+  map("n", "<leader>at", function()
+    if not SELF then return notify("Outside tmux the agent is the one <leader>aa runs.", vim.log.levels.INFO) end
+    choose_tmux()
+  end, { desc = "Choose the agent's tmux pane" })
+  map("n", "<leader>aa", function()
+    if SELF then
+      return notify("Inside tmux the agent runs in a pane of its own; <leader>as sends to it.", vim.log.levels.INFO)
+    end
+    agent_toggle()
+  end, { desc = "Agent terminal (toggle)" })
+end
+
 -- ============================================================================
 -- 12. Plugins
 -- ============================================================================
@@ -3595,7 +3819,8 @@ local plugins = {
     opts = {
       spec = {
         { "<leader>c", group = "code / guides" }, { "<leader>d", group = "debug" },
-        { "<leader>h", group = "git changes" },
+        { "<leader>h", group = "git changes" }, { "<leader>g", group = "git review" },
+        { "<leader>a", group = "AI agent" },
         { "<leader>f", group = "find / format" }, { "<leader>i", group = "indent" },
         { "<leader>n", group = "neogen docs" }, { "<leader>q", group = "session" },
         { "<leader>r", group = "rename / grep" }, { "<leader>t", group = "toggle" },
@@ -3862,6 +4087,39 @@ local plugins = {
   },
   { "tpope/vim-fugitive", cmd = { "Git", "G", "Gdiffsplit", "Gvdiffsplit", "Gread", "Gwrite", "Gblame" } },
   {
+    -- Every changed file in one tab: the list on the left, a side-by-side diff
+    -- on the right, editable; - stages a file, R refreshes the list, g? lists
+    -- the keys. The maintained fork of sindrets/diffview.nvim (unmaintained
+    -- since 2024): the same plugin and commands, kept working on new Neovim.
+    "dlyongemallo/diffview.nvim",
+    cmd = { "DiffviewOpen", "DiffviewToggle", "DiffviewClose", "DiffviewFileHistory" },
+    opts = {},
+    keys = {
+      -- What is not committed yet: on top of the last commit, what an agent
+      -- (or you) has changed since.
+      { "<leader>gd", "<cmd>DiffviewToggle<cr>", desc = "Review uncommitted changes (toggle)" },
+      {
+        -- A whole branch against its base, e.g. an agent's branch or a pull
+        -- request: A...B is everything B has since it left A.
+        "<leader>gD",
+        function()
+          local base = "main"
+          local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true }):wait()
+          if r.code == 0 and vim.trim(r.stdout) ~= "" then
+            base = vim.trim(r.stdout)
+          elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }):wait().code == 0
+            and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }):wait().code ~= 0 then
+            base = "master"
+          end
+          vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
+            if range and vim.trim(range) ~= "" then vim.cmd("DiffviewOpen " .. vim.trim(range)) end
+          end)
+        end,
+        desc = "Review a branch against its base",
+      },
+    },
+  },
+  {
     -- The sign column marks lines changed since the last commit (more exactly,
     -- against git's index): green ┃ added, blue ┃ changed, _ deleted below.
     -- <leader>hB compares with the remote branch instead, i.e. since the last
@@ -4059,24 +4317,45 @@ local function dash_render()
   local W, H = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
 
   local art, art_hls, art_w = hexagram(12, "Neovim", "Longhand", LOCK.release and ("v" .. LOCK.release))
-  local menu = {}
-  for i = 1, #DASH_ITEMS, 3 do
-    local row = {}
-    for j = i, math.min(i + 2, #DASH_ITEMS) do
-      row[#row + 1] = ("%s  %-15s"):format(DASH_ITEMS[j][1], DASH_ITEMS[j][2])
+  -- The menu in as many columns (3, 2 or 1) as the window is wide enough
+  -- for, so a narrow window (a tmux pane) gets every item.
+  local function menu_in(cols)
+    local m = {}
+    for i = 1, #DASH_ITEMS, cols do
+      local row = {}
+      for j = i, math.min(i + cols - 1, #DASH_ITEMS) do
+        row[#row + 1] = ("%s  %-15s"):format(DASH_ITEMS[j][1], DASH_ITEMS[j][2])
+      end
+      m[#m + 1] = (table.concat(row, "  "):gsub("%s+$", ""))
     end
-    menu[#menu + 1] = (table.concat(row, "  "):gsub("%s+$", ""))
+    return m
   end
+  local menu
+  for _, cols in ipairs({ 3, 2, 1 }) do
+    menu = menu_in(cols)
+    local widest = 0
+    for _, l in ipairs(menu) do widest = math.max(widest, #l) end
+    if widest <= W then break end
+  end
+  -- The line under the menu loses its least useful parts (start-up time,
+  -- then the plugin count) until it fits; nothing is shown if even the
+  -- Neovim version does not.
   local stats = (function()
-    local ok, lazy = pcall(require, "lazy")
     local v = vim.version()
-    local s = ("Neovim %d.%d.%d"):format(v.major, v.minor, v.patch)
+    local parts = { ("Neovim %d.%d.%d"):format(v.major, v.minor, v.patch) }
+    local ok, lazy = pcall(require, "lazy")
     if ok then
       local st = lazy.stats()
-      s = s .. (" · %d plugins"):format(st.count)
-      if st.startuptime and st.startuptime > 0 then s = s .. (" · started in %d ms"):format(math.floor(st.startuptime + 0.5)) end
+      parts[2] = ("%d plugins"):format(st.count)
+      if st.startuptime and st.startuptime > 0 then
+        parts[3] = ("started in %d ms"):format(math.floor(st.startuptime + 0.5))
+      end
     end
-    return s
+    for n = #parts, 1, -1 do
+      local s = table.concat(parts, " · ", 1, n)
+      if vim.fn.strdisplaywidth(s) <= W then return s end
+    end
+    return ""
   end)()
 
   local show_art = H >= #art + #menu + 6 and W >= art_w + 2
@@ -5047,6 +5326,31 @@ sub("doctor", function()
     for i = math.max(1, #hist - 4), #hist do add(("    %s  %-8s %s"):format(hist[i][1], hist[i][2], hist[i][3] or "")) end
   end
   add("")
+  -- Inside tmux, colours reach the terminal only as well as tmux passes them
+  -- on: without the RGB feature it reduces them to 256 (Solarized's
+  -- background turns grey). Without focus events Neovim cannot tell when
+  -- you come back to its pane, and the review view (<leader>gd) is not
+  -- refreshed then.
+  if vim.env.TMUX then
+    local function tmux(...)
+      local r = vim.system({ "tmux", ... }, { text = true, timeout = 2000 }):wait()
+      return r.code == 0 and vim.trim(r.stdout or "") or nil
+    end
+    local features = tmux("display", "-p", "#{client_termfeatures}")
+    local focus = tmux("show", "-gv", "focus-events")
+    add("Terminal (tmux)")
+    if features and features:find("RGB", 1, true) then
+      add("  colours    24-bit ✓")
+    else
+      add("  colours    ✗ tmux reduces them to 256. Add to ~/.tmux.conf:")
+      add('               set -g default-terminal "tmux-256color"')
+      add('               set -as terminal-features ",*:RGB"')
+      add("             then restart tmux (tmux kill-server).")
+    end
+    add(("  focus      %s"):format(focus == "on" and "focus events ✓"
+      or "✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh <leader>gd on return)"))
+    add("")
+  end
   add("Where Longhand lives, and what it set aside")
   for _, k in ipairs({ "config", "data", "state", "cache" }) do
     local orig = DIR[k] .. "-orig"
