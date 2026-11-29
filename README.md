@@ -27,6 +27,7 @@ uninstalling restores it.
   <a href="#uninstall">Uninstall</a> ·
   <a href="#generations">Generations</a> ·
   <a href="#keymaps">Keymaps</a> ·
+  <a href="#working-with-ai-agents">AI agents</a> ·
   <a href="#commands">Commands</a>
 </p>
 
@@ -346,6 +347,9 @@ tools install there the first time each language is opened.
 | `]h` / `[h` | Next / previous git change (in files tracked by git) |
 | `,,<Space>` | Clear search highlight |
 | `,,ev` | Edit `init.lua` |
+| `,aa` | Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents)) |
+| `,as` | Send this file to the agent (Visual mode: the selected lines) |
+| `,at` | Choose the agent: in tmux its pane, otherwise which agent `,aa` runs |
 | `,cg` | Toggle column guides (80/100/120) |
 | `,db` | Conditional breakpoint |
 | `,dr` | Debug REPL |
@@ -357,6 +361,8 @@ tools install there the first time each language is opened.
 | `,ff` | Find files |
 | `,fh` | Help tags |
 | `,fo` | Recent files |
+| `,gd` | Review uncommitted changes: every changed file in one tab (again: close) |
+| `,gD` | Review a branch against its base (asks, e.g. `main...HEAD`) |
 | `,hp` | Preview this git change (old and new lines) |
 | `,hr` | Undo this git change (`u` brings it back) |
 | `,hb` | Who changed this line, in which commit |
@@ -401,7 +407,7 @@ straight there when there is one.
 | Insert | `<C-Space>` | Open completion / toggle documentation |
 | Insert | `<C-k>` | Toggle signature help |
 | Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
-| Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it) |
+| Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it; in the agent terminal of `,aa`, `<Esc>` goes to the agent and `<C-q>` returns) |
 
 The sign column marks lines changed since the last commit: green `┃` added,
 blue `┃` changed, `_` lines deleted below. It follows your typing, before any
@@ -426,6 +432,9 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | | `[b` / `]b` | Previous / next buffer |
 | Links | `gx` | Open the link under the cursor in the browser |
 | Finder (`,ff`, `,rg`, …) | `<C-v>` / `<C-s>` / `<C-t>` | Open in a vertical split / horizontal split / tab |
+| Review (`,gd`, `,gD`) | `<Tab>` / `<S-Tab>` | Next / previous changed file |
+| | `-` / `R` (in the file list) | Stage or unstage the file / refresh the list |
+| | `g?` | All of its keys |
 | `:Git` status window | `s` / `u` | Stage / unstage the file under the cursor |
 | | `=` / `dv` | Show the changes inline / side by side |
 | | `cc` | Commit |
@@ -441,8 +450,11 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 ```
   f  Find file        r  Recent files     g  Grep text
   s  Restore session  e  File explorer    c  Edit config
-  d  IDE doctor       u  Plugins          q  Quit
+  d  Doctor           u  Plugins          q  Quit
 ```
+
+In a narrow window (a tmux pane, say) the menu takes two columns or one, and
+the logo is left out when it does not fit.
 
 ### Clipboard
 
@@ -451,6 +463,115 @@ Linux machine without a clipboard tool (for example after `sudo -i` or `su` on
 a server), copying uses **OSC 52**, which places the text on the clipboard of
 the computer your terminal runs on; pasting uses an internal cache. In tmux, set `set -g set-clipboard on`. Hold **Shift** while
 dragging to use the terminal's own selection.
+
+---
+
+## Working with AI agents
+
+<p align="right"><a href="#quick-links">↑ Back to links</a></p>
+
+An AI coding agent runs in a terminal of its own; Longhand stays the place
+where you read, review and correct what it writes. Any agent that runs in
+a terminal works: Longhand starts it, sends it code and shows what it
+changed, and treats every agent alike. An agent that only runs in a
+browser or a desktop window gets the reloading and the review below, but
+no `,as`: there is no prompt to paste into.
+
+**Pointing the agent at code.** Select lines and press `,as`: their place,
+such as `src/main.c:L12-L30 `, is pasted into the agent's prompt, without
+Enter, so you finish the request in your own words. In Normal mode `,as`
+sends the file. The path is written from the agent's directory, the one it
+was started in, so it is the path the agent itself would use; a file
+outside that directory goes as a full path. The agent reads the lines from
+disk, so save first (the message after sending says when there are unsaved
+edits). With `agent_send = "code"` in [Settings](#settings) the lines
+themselves are sent too, as a code block.
+
+- **In tmux** each agent runs in a pane of its own, as many as you like.
+  The first `,as` shows the pane numbers (as `prefix q` does): press the
+  agent's number (or click its pane); `Esc` cancels. The message line then
+  says what happened (sent, cancelled, or not sent because you chose
+  Neovim's own pane). While the numbers show, tmux takes the next key, so
+  choose or press `Esc` before any other tmux key. Later sends go to the
+  same pane. `,at` lists the panes of every window, to choose one that is
+  not on screen or to change the choice.
+- **Without tmux**, `,aa` opens one agent in a terminal on the right and
+  closes it again; the agent keeps running while the window is closed.
+  `,as` sends to it. In this terminal every `Esc` goes to the agent (agents
+  use it to interrupt, Codex uses `Esc Esc` to edit the last message);
+  `Ctrl+Q` leaves Terminal mode.
+
+**Choosing the agent for `,aa`.** The first `,aa` asks which agent to run;
+`,at` (outside tmux) or `:Longhand agent` changes the choice later, and
+ends the running agent first if you agree. The choice is remembered
+across sessions. The list:
+
+| Agent | Command |
+|:--|:--|
+| DeepSeek Harness (dsh) | `dsh --profile tui` |
+| Codex | `codex` |
+| Claude Code | `claude` |
+| Gemini CLI | `gemini` |
+
+An agent that is not installed is marked so; choosing it shows where its
+installation is described. Add others in [Settings](#settings), each as a
+name and the command with its arguments; an entry with a listed name
+replaces that one:
+
+```lua
+agents = { { "Qwen Code", "qwen" }, { "Kimi Code", "kimi" } },
+```
+
+To skip the list altogether, set `agent_cmd` to the command (for example
+`agent_cmd = "codex"`).
+
+**Seeing what it changed.** Files the agent writes reload by themselves
+within a second. A file you have unsaved edits in is not touched: a message
+says so, and `:e!` takes the agent's version, `:w!` keeps yours. `,gd` shows
+every change not yet committed in one tab, the agent's and yours: the files
+on the left, each as a side-by-side diff on the right, where you can edit;
+`,gd` again closes it. `,gD` reviews a whole branch, such as the one an
+agent worked on, against its base.
+
+**Opening an agent's pane in tmux.** Start the agent in the project's
+directory, and from a shell: split, then type the agent's command at the
+prompt. Run as `tmux split-window <command>`, the agent gets the
+environment of the tmux server, which may lack variables your shell's
+startup file sets (a proxy, for instance), and its pane closes when it
+exits. A key for a new pane on the left, in the current pane's directory,
+in `~/.tmux.conf`:
+
+```
+bind A split-window -hb -c "#{pane_current_path}"
+```
+
+### Notes on particular agents
+
+**DeepSeek Harness (dsh).** `dsh` starts a profile, and the terminal
+interface is a plugin you add to the `tui` profile, which `dsh --profile
+tui` then runs: install dsh and one of its terminal interface plugins as
+described at [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
+(for example `dsh plugin --profile tui add <plugin>`). If your plugin is
+started another way, give that command in `agents` under the same name:
+`{ "DeepSeek Harness (dsh)", "<its command>" }`.
+
+**Codex.** Codex keeps a service running after you leave it
+(`Disconnected from this task. Any running work continues.`). It keeps the
+environment of the terminal that first started it, so a proxy set later
+in another terminal or pane does not reach it, and an old one can hold the
+port that `codex login` needs. In tmux the pane already keeps the agent
+alive, so the service adds nothing. To stop it and keep it from starting
+again:
+
+```bash
+codex app-server daemon stop
+codex features disable daemon_auto_start
+```
+
+If `pgrep -af codex` still lists `app-server daemon pid-update-loop`
+afterwards, end it with `pkill -f 'app-server daemon pid-update-loop'`.
+`codex --no-daemon` runs once without the service; for `,aa`, an entry
+`{ "Codex", "codex --no-daemon" }` in `agents` makes Codex end with Neovim.
 
 ---
 
@@ -475,6 +596,7 @@ then its arguments (generations, languages, directories).
 | `:Longhand switch <generation>` | Switch to a stored generation |
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
+| `:Longhand agent` | Choose the AI agent `,aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
 | `:ColumnGuidesToggle` / `On` / `Off` | Column guides |
@@ -593,7 +715,7 @@ Pinned by the `LOCK`; a new release (`:Longhand update`) brings newer ones.
 | Look | NeoSolarized (dark), lualine, which-key, indent-blankline, rainbow-delimiters, nvim-web-devicons |
 | Finding | fzf-lua, neo-tree, oil, outline |
 | Language | nvim-lspconfig, mason, nvim-treesitter, blink.cmp, LuaSnip, friendly-snippets, conform, neogen, nvim-autopairs, nvim-surround |
-| Tools | toggleterm, vim-fugitive, gitsigns, persistence |
+| Tools | toggleterm, vim-fugitive, gitsigns, diffview, persistence |
 | Debug | nvim-dap, nvim-dap-ui, nvim-nio |
 
 ### Adding and removing plugins
@@ -629,6 +751,10 @@ The `SETTINGS` table near the top of `init.lua`:
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
 | `ui2` | `false` | Neovim 0.12's experimental message UI (removes "Press ENTER" prompts) |
+| `agent` | `true` | The `,a` keys for AI agents ([Working with AI agents](#working-with-ai-agents)) |
+| `agent_send` | `"location"` | What `,as` sends: `"location"` (file and lines) or `"code"` (the lines too) |
+| `agent_cmd` | `""` | The command `,aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
+| `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
 | `repo` | `smartcub/longhand` | The repository whose releases `:Longhand update` follows |
@@ -709,6 +835,8 @@ Start with **`:Longhand doctor`**. Then:
 | No language server for C/C++ | clangd needs `compile_commands.json` (below). On Linux arm64 Mason has no clangd; the IDE offers `apt-get install clangd` |
 | `rust-analyzer` is “found” but does nothing | rustup's proxy exists without the component: `rustup component add rust-analyzer` |
 | Copy over SSH does not reach your laptop | Your terminal must support OSC 52; in tmux set `set -g set-clipboard on`. Tabby drops copies longer than about 750 bytes; hold **Shift** and select with the mouse instead |
+| Colours look wrong in tmux (a grey background instead of dark blue) | tmux reduces colours to 256 unless told the terminal has more. Add `set -g default-terminal "tmux-256color"` and `set -as terminal-features ",*:RGB"` to `~/.tmux.conf`, then `tmux kill-server` and start tmux again. `:Longhand doctor` checks this |
+| In tmux, the review (`,gd`) does not refresh when you come back from the agent | Add `set -g focus-events on` to `~/.tmux.conf`; `R` refreshes by hand |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click. The paste waits until the menu closes, then lands in the file. In Tabby, set Settings → Terminal → Mouse → Right click to **Off**: “Paste if no selection, else copy” pastes too, because text selected in Neovim is not the terminal's own selection |
 
 ### `compile_commands.json` for C/C++
