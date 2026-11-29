@@ -17,7 +17,7 @@ for c in range(2,SW-2): put(n-1,c,'_',UP,True)
 # Set VERSION (with the leading v); it is centred automatically. VER matches the start screen.
 # Texts overwrite grid cells and never move the lines; like the start screen, a text that
 # does not fit with one blank on each side is left out.
-VERSION,VER="v1.0.0","#2aa198"
+VERSION,VER="v1.1.0","#2aa198"
 for row,s,col,b in((7,"Neovim",TX,True),(8,"Longhand",TX,True),(9,VERSION,VER,False)):
     start=c0-(len(s)-1)//2
     if any(g[row][c+OFF] is not None for c in range(start-1,start+len(s)+1)): continue
@@ -29,7 +29,7 @@ for idx,(key,label) in enumerate(items):
     for j,ch in enumerate(label):
         if ch!=' ': g[r][c+3+j]=(ch,LBL,False)
 # Edit this line; it is centred automatically.
-stats="Neovim 0.12.6 · 30 plugins · started in 66 ms"
+stats="Neovim 0.12.6 · 31 plugins · started in 66 ms"
 st=(W-len(stats))//2
 for j,ch in enumerate(stats):
     if ch!=' ': g[H-1][st+j]=(ch,"#657b83",False)

@@ -349,7 +349,7 @@ tools install there the first time each language is opened.
 | `,,ev` | Edit `init.lua` |
 | `,aa` | Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents)) |
 | `,as` | Send this file to the agent (Visual mode: the selected lines) |
-| `,at` | Choose the agent's tmux pane |
+| `,at` | Choose the agent: in tmux its pane, otherwise which agent `,aa` runs |
 | `,cg` | Toggle column guides (80/100/120) |
 | `,db` | Conditional breakpoint |
 | `,dr` | Debug REPL |
@@ -407,7 +407,7 @@ straight there when there is one.
 | Insert | `<C-Space>` | Open completion / toggle documentation |
 | Insert | `<C-k>` | Toggle signature help |
 | Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
-| Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it) |
+| Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it; in the agent terminal of `,aa`, `<Esc>` goes to the agent and `<C-q>` returns) |
 
 The sign column marks lines changed since the last commit: green `┃` added,
 blue `┃` changed, `_` lines deleted below. It follows your typing, before any
@@ -470,26 +470,60 @@ dragging to use the terminal's own selection.
 
 <p align="right"><a href="#quick-links">↑ Back to links</a></p>
 
-An AI coding agent (Claude Code, Codex, Gemini CLI, …) runs in a terminal
-of its own. Longhand stays the place where you read, review and correct
-what it writes.
+An AI coding agent runs in a terminal of its own; Longhand stays the place
+where you read, review and correct what it writes. Any agent that runs in
+a terminal works: Longhand starts it, sends it code and shows what it
+changed, and treats every agent alike. An agent that only runs in a
+browser or a desktop window gets the reloading and the review below, but
+no `,as`: there is no prompt to paste into.
 
 **Pointing the agent at code.** Select lines and press `,as`: their place,
 such as `src/main.c:L12-L30 `, is pasted into the agent's prompt, without
 Enter, so you finish the request in your own words. In Normal mode `,as`
-sends the file. The agent reads the lines from disk, so save first
-(`,as` warns about unsaved edits). With `agent_send = "code"` in
-[Settings](#settings) the lines themselves are sent too, as a code block.
+sends the file. The path is written from the agent's directory, the one it
+was started in, so it is the path the agent itself would use; a file
+outside that directory goes as a full path. The agent reads the lines from
+disk, so save first (the message after sending says when there are unsaved
+edits). With `agent_send = "code"` in [Settings](#settings) the lines
+themselves are sent too, as a code block.
 
-- **In tmux** the agent runs in another pane. The first `,as` shows the
-  pane numbers (as `prefix q` does): press the agent's number (or click
-  its pane); `Esc` cancels. Later sends go to the same pane. `,at` lists
-  the panes of every window, to choose one that is not on screen or to
-  change the choice.
-- **Without tmux**, `,aa` opens the agent in a terminal on the right and
+- **In tmux** each agent runs in a pane of its own, as many as you like.
+  The first `,as` shows the pane numbers (as `prefix q` does): press the
+  agent's number (or click its pane); `Esc` cancels. The message line then
+  says what happened (sent, cancelled, or not sent because you chose
+  Neovim's own pane). While the numbers show, tmux takes the next key, so
+  choose or press `Esc` before any other tmux key. Later sends go to the
+  same pane. `,at` lists the panes of every window, to choose one that is
+  not on screen or to change the choice.
+- **Without tmux**, `,aa` opens one agent in a terminal on the right and
   closes it again; the agent keeps running while the window is closed.
-  `,as` sends to it. `agent_cmd` in [Settings](#settings) names the program
-  (`claude` by default).
+  `,as` sends to it. In this terminal every `Esc` goes to the agent (agents
+  use it to interrupt, Codex uses `Esc Esc` to edit the last message);
+  `Ctrl+Q` leaves Terminal mode.
+
+**Choosing the agent for `,aa`.** The first `,aa` asks which agent to run;
+`,at` (outside tmux) or `:Longhand agent` changes the choice later, and
+ends the running agent first if you agree. The choice is remembered
+across sessions. The list:
+
+| Agent | Command |
+|:--|:--|
+| DeepSeek Harness (dsh) | `dsh --profile tui` |
+| Codex | `codex` |
+| Claude Code | `claude` |
+| Gemini CLI | `gemini` |
+
+An agent that is not installed is marked so; choosing it shows where its
+installation is described. Add others in [Settings](#settings), each as a
+name and the command with its arguments; an entry with a listed name
+replaces that one:
+
+```lua
+agents = { { "Qwen Code", "qwen" }, { "Kimi Code", "kimi" } },
+```
+
+To skip the list altogether, set `agent_cmd` to the command (for example
+`agent_cmd = "codex"`).
 
 **Seeing what it changed.** Files the agent writes reload by themselves
 within a second. A file you have unsaved edits in is not touched: a message
@@ -498,6 +532,46 @@ every change not yet committed in one tab, the agent's and yours: the files
 on the left, each as a side-by-side diff on the right, where you can edit;
 `,gd` again closes it. `,gD` reviews a whole branch, such as the one an
 agent worked on, against its base.
+
+**Opening an agent's pane in tmux.** Start the agent in the project's
+directory, and from a shell: split, then type the agent's command at the
+prompt. Run as `tmux split-window <command>`, the agent gets the
+environment of the tmux server, which may lack variables your shell's
+startup file sets (a proxy, for instance), and its pane closes when it
+exits. A key for a new pane on the left, in the current pane's directory,
+in `~/.tmux.conf`:
+
+```
+bind A split-window -hb -c "#{pane_current_path}"
+```
+
+### Notes on particular agents
+
+**DeepSeek Harness (dsh).** `dsh` starts a profile, and the terminal
+interface is a plugin you add to the `tui` profile, which `dsh --profile
+tui` then runs: install dsh and one of its terminal interface plugins as
+described at [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
+(for example `dsh plugin --profile tui add <plugin>`). If your plugin is
+started another way, give that command in `agents` under the same name:
+`{ "DeepSeek Harness (dsh)", "<its command>" }`.
+
+**Codex.** Codex keeps a service running after you leave it
+(`Disconnected from this task. Any running work continues.`). It keeps the
+environment of the terminal that first started it, so a proxy set later
+in another terminal or pane does not reach it, and an old one can hold the
+port that `codex login` needs. In tmux the pane already keeps the agent
+alive, so the service adds nothing. To stop it and keep it from starting
+again:
+
+```bash
+codex app-server daemon stop
+codex features disable daemon_auto_start
+```
+
+If `pgrep -af codex` still lists `app-server daemon pid-update-loop`
+afterwards, end it with `pkill -f 'app-server daemon pid-update-loop'`.
+`codex --no-daemon` runs once without the service; for `,aa`, an entry
+`{ "Codex", "codex --no-daemon" }` in `agents` makes Codex end with Neovim.
 
 ---
 
@@ -522,6 +596,7 @@ then its arguments (generations, languages, directories).
 | `:Longhand switch <generation>` | Switch to a stored generation |
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
+| `:Longhand agent` | Choose the AI agent `,aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
 | `:ColumnGuidesToggle` / `On` / `Off` | Column guides |
@@ -678,7 +753,8 @@ The `SETTINGS` table near the top of `init.lua`:
 | `ui2` | `false` | Neovim 0.12's experimental message UI (removes "Press ENTER" prompts) |
 | `agent` | `true` | The `,a` keys for AI agents ([Working with AI agents](#working-with-ai-agents)) |
 | `agent_send` | `"location"` | What `,as` sends: `"location"` (file and lines) or `"code"` (the lines too) |
-| `agent_cmd` | `"claude"` | The agent `,aa` starts outside tmux, with its arguments |
+| `agent_cmd` | `""` | The command `,aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
+| `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
 | `repo` | `smartcub/longhand` | The repository whose releases `:Longhand update` follows |

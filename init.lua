@@ -202,7 +202,8 @@ local SETTINGS = {
   ui2             = false,   -- Neovim 0.12's experimental message UI (no more "Press ENTER")
   agent           = true,    -- <leader>a… keys that send code to an AI agent
   agent_send      = "location", -- "location": file and lines; "code": the code itself too
-  agent_cmd       = "claude",  -- the agent <leader>aa runs when Neovim is not inside tmux
+  agent_cmd       = "",        -- the agent <leader>aa runs outside tmux; "" = choose from a menu
+  agents          = {},        -- more agents for that menu: { { "Qwen Code", "qwen" }, … }
 
   -- Download sources. Point these at mirrors when GitHub or nodejs.org are
   -- slow or unreachable.
@@ -3565,30 +3566,58 @@ end
 -- nothing more: no Enter, so you finish the request in your own words.
 -- Inside tmux the agent lives in another pane; outside tmux, in a terminal
 -- window here (<leader>aa).
+local choose_agent   -- the agent menu; also :Longhand agent
 if SETTINGS.agent then
-  -- What to send: "path:L3-L9 " (the agent reads the file itself), and with
-  -- agent_send = "code" the lines as well, for an agent that should not
+  -- What to send, taken when the key is pressed: the file and lines, and with
+  -- agent_send = "code" the lines themselves, for an agent that should not
   -- have to open the file. Without a selection: the file alone.
-  local function agent_text(l1, l2)
+  local function agent_request(l1, l2)
     local name = vim.api.nvim_buf_get_name(0)
-    local path = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or nil
+    local req = { file = (vim.bo.buftype == "" and name ~= "") and name or nil, ft = vim.bo.filetype,
+                  modified = vim.bo.modified }
     if not l1 then
-      if not path then return nil, "This buffer has no file to point the agent at." end
-      return path .. " "
+      if not req.file then return nil, "This buffer has no file to point the agent at." end
+      return req
     end
     if l1 > l2 then l1, l2 = l2, l1 end
-    local where = path and (path .. ":L" .. l1 .. (l2 > l1 and ("-L" .. l2) or ""))
-    if SETTINGS.agent_send ~= "code" then
-      if not where then return nil, "This buffer has no file; set agent_send = \"code\" to send the code itself." end
-      return where .. " "
+    req.l1, req.l2 = l1, l2
+    if SETTINGS.agent_send == "code" then
+      req.lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+    elseif not req.file then
+      return nil, "This buffer has no file; set agent_send = \"code\" to send the code itself."
     end
-    local lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+    return req
+  end
+
+  -- The text itself, once the agent's directory is known: a path relative to
+  -- it ("src/main.c:L3-L9 "), so it is the path the agent would write; the
+  -- full path for a file outside it. Both sides resolved first, so a link in
+  -- either path does not hide that one is inside the other.
+  local function agent_text(req, dir)
+    local where
+    if req.file then
+      local file = uv.fs_realpath(req.file) or vim.fn.fnamemodify(req.file, ":p")
+      local base = dir and dir ~= "" and (uv.fs_realpath(dir) or dir) or nil
+      where = base and vim.fs.relpath(base, file) or file
+      if req.l1 then where = where .. ":L" .. req.l1 .. (req.l2 > req.l1 and ("-L" .. req.l2) or "") end
+    end
+    if not req.lines then return where .. " " end
     local fence = "```"
-    for _, l in ipairs(lines) do
+    for _, l in ipairs(req.lines) do
       while l:find(fence, 1, true) do fence = fence .. "`" end   -- code that holds ``` itself
     end
-    return ("%s\n%s%s\n%s\n%s\n"):format(where or "", fence, vim.bo.filetype,
-      table.concat(lines, "\n"), fence):gsub("^\n", "")
+    return (("%s\n%s%s\n%s\n%s\n"):format(where or "", fence, req.ft,
+      table.concat(req.lines, "\n"), fence):gsub("^\n", ""))
+  end
+
+  -- One message for the result; a note when the buffer has unsaved edits,
+  -- since the agent reads the file as it is on disk.
+  local function report(msg, req)
+    local chunks = { { msg } }
+    if req and req.modified and req.file then
+      chunks[2] = { " (unsaved edits: the agent reads the file on disk)", "WarningMsg" }
+    end
+    vim.api.nvim_echo(chunks, false, {})
   end
 
   -- tmux --------------------------------------------------------------------
@@ -3607,34 +3636,48 @@ if SETTINGS.agent then
     if still ~= id then return nil end
     return id
   end
-  local function describe(id)
-    local _, s = tmux({ "display", "-p", "-t", id, "#{window_index}.#{pane_index} #{pane_current_command}" })
-    return s
+
+  -- Paste into pane id, the path written relative to that pane's directory.
+  -- -p: as a bracketed paste, so the agent sees one paste, not typing.
+  local function paste_tmux(req, id)
+    local _, info = tmux({ "display", "-p", "-t", id,
+      "#{pane_current_path}\t#{window_index}.#{pane_index} #{pane_current_command}" })
+    local dir, name = info:match("^(.-)\t(.*)$")
+    if not tmux({ "load-buffer", "-b", "longhand", "-" }, agent_text(req, dir))
+      or not tmux({ "paste-buffer", "-p", "-d", "-b", "longhand", "-t", id }) then
+      return notify("Could not paste into tmux pane " .. id .. ".", vim.log.levels.ERROR)
+    end
+    report("Sent to " .. (name or id), req)
   end
 
   -- tmux's own pane picker, the one prefix-q shows: big numbers on every pane
   -- of this window; a digit or a mouse click on a pane chooses it, Esc gives
-  -- up. The text waits in a tmux buffer; the command tmux runs for the chosen
-  -- pane (%1 is its ID; %% would be replaced only once) remembers it and
-  -- pastes there, unless it is this pane. -p: as a bracketed paste, so the
-  -- agent sees one paste, not typing.
-  local function pick_and_paste(text)
-    if not tmux({ "load-buffer", "-b", "longhand", "-" }, text) then
-      return notify("tmux would not take the text.", vim.log.levels.ERROR)
-    end
-    tmux({ "display-panes", "-d", "0",
-      "if -F '#{!=:%1,#{pane_id}}' { set -p @longhand_target '%1' ; paste-buffer -p -d -b longhand -t '%1' }" })
+  -- up. The command tmux runs for the chosen pane (%1 is its ID; %% would be
+  -- replaced only once) only notes the choice on this pane. Without -b the
+  -- tmux command returns when the numbers go away, chosen or not; Neovim then
+  -- reads the note and does the rest itself, so it always knows the outcome.
+  local picking = false
+  local function pick_and_paste(req)
+    if picking then return end
+    picking = true
+    tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
     vim.api.nvim_echo({ { "Choose the agent's pane: press its number (Esc cancels)." } }, false, {})
+    vim.system({ "tmux", "display-panes", "-d", "0", "set -p @longhand_picked '%1'" }, {}, function()
+      vim.schedule(function()
+        picking = false
+        local _, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_picked" })
+        tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
+        if id == "" then return report("Cancelled; nothing sent.") end
+        if id == SELF then return report("Not sent: that is this pane.") end
+        tmux({ "set", "-p", "-t", SELF, "@longhand_target", id })
+        paste_tmux(req, id)
+      end)
+    end)
   end
 
-  local function send_tmux(text)
+  local function send_tmux(req)
     local id = target()
-    if not id then return pick_and_paste(text) end
-    if not tmux({ "load-buffer", "-b", "longhand", "-" }, text)
-      or not tmux({ "paste-buffer", "-p", "-d", "-b", "longhand", "-t", id }) then
-      return notify("Could not paste into tmux pane " .. id .. ".", vim.log.levels.ERROR)
-    end
-    vim.api.nvim_echo({ { "Sent to " .. describe(id) } }, false, {})
+    if id then paste_tmux(req, id) else pick_and_paste(req) end
   end
 
   -- Every pane but this one, from all windows: for an agent in a window not
@@ -3656,21 +3699,81 @@ if SETTINGS.agent then
         return ("%s  %-10s %s%s"):format(p[2], p[3], vim.fn.fnamemodify(p[4], ":~"), p[1] == cur and "   (current)" or "")
       end,
     }, function(p)
+      vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
       if not p then return end
       tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
-      vim.api.nvim_echo({ { "<leader>as now sends to " .. p[2] .. " " .. p[3] } }, false, {})
+      report("<leader>as now sends to " .. p[2] .. " " .. p[3])
     end)
   end
 
   -- Outside tmux: the agent in a terminal window on the right ---------------
-  -- The window can be closed and reopened; the agent keeps running in its
-  -- hidden buffer until Neovim exits or the agent does.
-  local agent = { buf = nil, win = nil }
+  -- Which agent: SETTINGS.agent_cmd when it is set; otherwise the one chosen
+  -- from the menu below, kept by name in the global LONGHAND_AGENT. Neovim
+  -- saves global variables with all-capital names in its ShaDa file (the "!"
+  -- in the default 'shada'), so the choice lasts across sessions without a
+  -- file of our own.
+  --
+  -- The menu: a few widely used terminal agents, then SETTINGS.agents (an
+  -- entry with the same name replaces the built-in one). Each is a name, the
+  -- command (split at spaces) and where its installation is described.
+  -- DeepSeek Harness's own command, dsh, starts a profile; its terminal
+  -- interface is a plugin the user installs into the "tui" profile (dsh plugin
+  -- --profile tui add <plugin>). Should that change, an entry
+  -- { "DeepSeek Harness (dsh)", "<new command>" } in SETTINGS.agents replaces
+  -- this one.
+  local AGENTS = {
+    { "DeepSeek Harness (dsh)", "dsh --profile tui", "https://github.com/deepseek-ai/deepseek-harness" },
+    { "Codex",                  "codex",             "https://github.com/openai/codex" },
+    { "Claude Code",            "claude",            "https://github.com/anthropics/claude-code" },
+    { "Gemini CLI",             "gemini",            "https://github.com/google-gemini/gemini-cli" },
+  }
+  local function agent_list()
+    local list = vim.deepcopy(AGENTS)
+    for _, mine in ipairs(SETTINGS.agents or {}) do
+      local at = #list + 1
+      for i, a in ipairs(list) do
+        if a[1] == mine[1] then at = i end
+      end
+      list[at] = mine
+    end
+    return list
+  end
+  local function argv(cmd) return vim.split(cmd or "", " ", { trimempty = true }) end
+  local function installed(cmd) local prog = argv(cmd)[1]; return prog ~= nil and exe(prog) end
+  -- The agent to run: { name, command }, or nil when none is chosen yet.
+  local function agent_wanted()
+    if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
+      return { argv(SETTINGS.agent_cmd)[1], SETTINGS.agent_cmd }
+    end
+    for _, a in ipairs(agent_list()) do
+      if a[1] == vim.g.LONGHAND_AGENT then return a end
+    end
+  end
+
+  local agent = { buf = nil, win = nil, dir = nil, name = nil }
   local function agent_alive()
     return agent.buf and vim.api.nvim_buf_is_valid(agent.buf)
       and vim.fn.jobwait({ vim.bo[agent.buf].channel }, 0)[1] == -1
   end
-  local function agent_show(focus)
+  local function agent_stop()
+    if agent.buf and vim.api.nvim_buf_is_valid(agent.buf) then
+      pcall(vim.fn.jobstop, vim.bo[agent.buf].channel)
+      vim.api.nvim_buf_delete(agent.buf, { force = true })   -- closes its window too
+    end
+    agent.buf, agent.win = nil, nil
+  end
+  -- In the agent's terminal every Esc belongs to the agent: agents use it to
+  -- interrupt, and Codex reads Esc Esc as "edit the previous message". So
+  -- Esc goes through unchanged, and Ctrl+Q leaves Terminal mode instead (as
+  -- in sidekick.nvim; none of the listed agents uses Ctrl+Q). Neovim's own
+  -- Ctrl+\ Ctrl+N works as well.
+  local function agent_keys(buf)
+    vim.keymap.set("t", "<Esc>", "<Esc>", { buffer = buf, desc = "Esc to the agent" })
+    vim.keymap.set("t", "<C-q>", [[<C-\><C-n>]], { buffer = buf, desc = "Leave Terminal mode" })
+  end
+  -- Show the agent's window, starting the agent first when none is running.
+  -- Paths sent to it are relative to the directory it was started in.
+  local function agent_show(focus, wanted)
     if agent.win and vim.api.nvim_win_is_valid(agent.win) then
       if focus then vim.api.nvim_set_current_win(agent.win); vim.cmd.startinsert() end
       return
@@ -3682,47 +3785,84 @@ if SETTINGS.agent then
     if agent_alive() then
       vim.api.nvim_win_set_buf(agent.win, agent.buf)
     else
-      local cmd = vim.split(SETTINGS.agent_cmd, " ", { trimempty = true })
-      agent.buf = vim.api.nvim_create_buf(false, true)
+      agent.buf, agent.dir, agent.name = vim.api.nvim_create_buf(false, true), vim.fn.getcwd(), wanted[1]
       vim.api.nvim_win_set_buf(agent.win, agent.buf)
-      vim.fn.jobstart(cmd, { term = true })
+      vim.fn.jobstart(argv(wanted[2]), { term = true, cwd = agent.dir })
       vim.bo[agent.buf].bufhidden = "hide"
+      agent_keys(agent.buf)
     end
     vim.wo[agent.win].number, vim.wo[agent.win].relativenumber = false, false
     if focus then vim.cmd.startinsert() else vim.api.nvim_set_current_win(from) end
   end
+
+  -- The menu. then(a) runs with the agent chosen, once it is installed and
+  -- saved. Choosing another agent while one runs here asks before ending it.
+  local function agent_choose(then_)
+    if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
+      return notify(("agent_cmd in SETTINGS decides the agent (%s); set it to \"\" to choose from the menu.")
+        :format(SETTINGS.agent_cmd), vim.log.levels.INFO)
+    end
+    vim.ui.select(agent_list(), {
+      prompt = "Which agent should <leader>aa run?",
+      format_item = function(a)
+        local mark = a[1] == vim.g.LONGHAND_AGENT and "   (current)" or ""
+        return ("%-24s %-20s%s%s"):format(a[1], a[2], installed(a[2]) and "" or "   not installed", mark)
+      end,
+    }, function(a)
+      vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
+      if not a then return end
+      if not installed(a[2]) then
+        return notify(("%s is not installed (%s not found on PATH)%s"):format(a[1], argv(a[2])[1] or a[2],
+          a[3] and ("; how to install it: " .. a[3]) or "."), vim.log.levels.WARN)
+      end
+      if agent_alive() and agent.name ~= a[1] then
+        local ok = vim.fn.confirm(("End %s, which is running here, and use %s?"):format(agent.name, a[1]),
+          "&End it\n&Keep it", 2) == 1
+        vim.cmd.redraw()   -- clear the question, or the next message waits for Enter
+        if not ok then return notify(agent.name .. " keeps running; nothing changed.", vim.log.levels.INFO) end
+        agent_stop()
+      end
+      vim.g.LONGHAND_AGENT = a[1]
+      if then_ then then_(a) else
+        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and " for <leader>aa outside tmux." or
+          "; <leader>aa starts it.") } }, false, {})
+      end
+    end)
+  end
+  choose_agent = agent_choose
+
   local function agent_toggle()
     if agent.win and vim.api.nvim_win_is_valid(agent.win) then
       return vim.api.nvim_win_close(agent.win, false)
     end
-    local cmd = vim.split(SETTINGS.agent_cmd, " ", { trimempty = true })[1]
-    if not agent_alive() and not (cmd and exe(cmd)) then
-      return notify(("%s is not installed (or not on PATH); agent_cmd in SETTINGS names the agent.")
-        :format(cmd or "agent_cmd"), vim.log.levels.ERROR)
+    if agent_alive() then return agent_show(true) end
+    local wanted = agent_wanted()
+    if not wanted then return agent_choose(function(a) agent_show(true, a) end) end
+    if not installed(wanted[2]) then
+      return notify(("%s is not installed (or not on PATH).%s"):format(argv(wanted[2])[1] or wanted[2],
+        wanted[3] and (" How to install it: " .. wanted[3]) or ""), vim.log.levels.ERROR)
     end
-    agent_show(true)
+    agent_show(true, wanted)
   end
-  local function send_builtin(text)
+  local function send_builtin(req)
     if not agent_alive() then
       return notify("No agent running here: <leader>aa starts it, then <leader>as sends.", vim.log.levels.WARN)
     end
     agent_show(false)
     -- Put into the terminal buffer: Neovim passes it to the agent as a paste
     -- (bracketed when the agent asked for it), as tmux's paste-buffer -p does.
+    local text = agent_text(req, agent.dir)
     vim.api.nvim_buf_call(agent.buf, function()
       vim.api.nvim_put(vim.split(text, "\n", { plain = true }), "c", false, true)
     end)
-    vim.api.nvim_echo({ { "Sent to the agent" } }, false, {})
+    report("Sent to " .. agent.name, req)
   end
 
   -- Keys --------------------------------------------------------------------
   local function send(l1, l2)
-    local text, why = agent_text(l1, l2)
-    if not text then return notify(why, vim.log.levels.WARN) end
-    if vim.bo.modified then
-      notify("Unsaved edits: the agent reads the file as it is on disk.", vim.log.levels.WARN)
-    end
-    if SELF then send_tmux(text) else send_builtin(text) end
+    local req, why = agent_request(l1, l2)
+    if not req then return notify(why, vim.log.levels.WARN) end
+    if SELF then send_tmux(req) else send_builtin(req) end
   end
   map("n", "<leader>as", function() send() end, { desc = "Send this file to the agent" })
   map("x", "<leader>as", function()
@@ -3730,10 +3870,10 @@ if SETTINGS.agent then
     vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
     send(l1, l2)
   end, { desc = "Send the selection to the agent" })
+  -- "Where sends go": the pane inside tmux, the agent program outside.
   map("n", "<leader>at", function()
-    if not SELF then return notify("Outside tmux the agent is the one <leader>aa runs.", vim.log.levels.INFO) end
-    choose_tmux()
-  end, { desc = "Choose the agent's tmux pane" })
+    if SELF then choose_tmux() else agent_choose() end
+  end, { desc = "Choose the agent (inside tmux: its pane)" })
   map("n", "<leader>aa", function()
     if SELF then
       return notify("Inside tmux the agent runs in a pane of its own; <leader>as sends to it.", vim.log.levels.INFO)
@@ -3818,9 +3958,10 @@ local plugins = {
     "folke/which-key.nvim", event = "VeryLazy",
     opts = {
       spec = {
-        { "<leader>c", group = "code / guides" }, { "<leader>d", group = "debug" },
+        -- Named in Visual mode too where that mode has keys under them.
+        { "<leader>c", group = "code / guides", mode = { "n", "x" } }, { "<leader>d", group = "debug" },
         { "<leader>h", group = "git changes" }, { "<leader>g", group = "git review" },
-        { "<leader>a", group = "AI agent" },
+        { "<leader>a", group = "AI agent", mode = { "n", "x" } },
         { "<leader>f", group = "find / format" }, { "<leader>i", group = "indent" },
         { "<leader>n", group = "neogen docs" }, { "<leader>q", group = "session" },
         { "<leader>r", group = "rename / grep" }, { "<leader>t", group = "toggle" },
@@ -5269,6 +5410,14 @@ end
 sub("add", function(cmd) add_plugin(cmd.args) end, {
   nargs = 1, usage = "owner/repo | <git URL>", desc = "Declare and install a new plugin (owner/repo or a git URL)",
 })
+
+-- :Longhand agent — choose the agent <leader>aa runs outside tmux (11a).
+sub("agent", function()
+  if not choose_agent then
+    return notify("The agent keys are off (agent = false in SETTINGS).", vim.log.levels.INFO)
+  end
+  choose_agent()
+end, { desc = "Choose the AI agent <leader>aa runs outside tmux" })
 
 -- ---------------------------------------------------------------------------
 -- 14c. :Longhand doctor — what is present, where it came from, and what is missing
