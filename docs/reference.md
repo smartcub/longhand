@@ -440,6 +440,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | Links | `gx` | Open the link under the cursor in the browser |
 | Finder (`<leader>ff`, `<leader>rg`, …) | `<C-v>` / `<C-s>` / `<C-t>` | Open in a vertical split / horizontal split / tab |
 | Review (`<leader>gd`, `<leader>gD`) | `<Tab>` / `<S-Tab>` | Next / previous changed file |
+| | `]c` / `[c` | Next / previous difference in the side-by-side diff |
 | | `-` / `R` (in the file list) | Stage or unstage the file / refresh the list |
 | | `g?` | All of its keys |
 | Graph (`<leader>gg`) | `<CR>` / `a` | Open the commit under the cursor / show every branch |
@@ -447,6 +448,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | History (`<leader>gl`, `<leader>gL`) | `j` / `k`, `<CR>` | Move through commits and their files / show the diff under the cursor |
 | | `za` | Show or hide a commit's files |
 | | `<Tab>` / `<S-Tab>` | Next / previous file's diff |
+| | `]c` / `[c` | Next / previous difference in the diff above (`]h` / `[h` work only in files on disk) |
 | `:Git` status window | `s` / `u` | Stage / unstage the file under the cursor |
 | | `=` / `dv` | Show the changes inline / side by side |
 | | `cc` | Commit |
@@ -454,6 +456,14 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | | Rename or delete lines, then `:w` | Rename or delete the files |
 | File tree (`<leader>e`) | `a` / `d` / `r` | New / delete / rename |
 | Anywhere | `<leader>` then wait | which-key lists every `<leader>` key |
+
+**What the history compares.** In `<leader>gl` and `<leader>gL` the two
+windows above show the commit under the cursor in the list below: on the left
+its parent, the file before the commit; on the right the commit itself, the
+file after it. Both come from your local repository, not from the remote and
+not from the file on disk. Uncommitted changes are in `<leader>gd`; commits on
+the remote appear only after `git fetch`. The first commit has nothing on the
+left; a merge commit is compared with its first parent.
 
 ### Start screen
 

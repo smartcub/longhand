@@ -136,10 +136,15 @@ With a language server: `<C-]>` definition, `gr` references, `gy` type,
 `gI` implementation, `K` docs, `]g` / `[g` diagnostics, `<leader>rn` rename,
 `<leader>ca` code action.
 
-The review, history and graph keys open a tab; the same key closes it.
+The review, history and graph keys open a tab; the same key closes it. In
+their side-by-side diffs, `]c` / `[c` jump to the next / previous difference
+(`]h` / `[h` work only in files on disk). The history shows the commit under
+the cursor: its parent on the left, the commit on the right, both from your
+local repository.
 
 Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and the
-plugins worth knowing, the start screen, the clipboard).
+plugins worth knowing, what the history compares, the start screen, the
+clipboard).
 
 ## AI agents
 
