@@ -183,6 +183,7 @@ local LOCK = {
     ["plenary.nvim"] = { branch = "master", commit = "74b06c6c75e4eeb3108ec01852001636d85a932b" },
     ["rainbow-delimiters.nvim"] = { branch = "master", commit = "65734f76783705255d9ede8a6e4692e1572801a5" },
     ["toggleterm.nvim"] = { branch = "main", commit = "50ea089fc548917cc3cc16b46a8211833b9e3c7c" },
+    ["vim-flog"] = { branch = "master", commit = "676198e8d43b3eef380b01aea2535826574fba28" },
     ["vim-fugitive"] = { branch = "master", commit = "3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0" },
     ["which-key.nvim"] = { branch = "main", commit = "3aab2147e74890957785941f0c1ad87d0a44c15a" },
   },
@@ -236,6 +237,9 @@ local HEADLESS = SCRIPT or #vim.api.nvim_list_uis() == 0
 local HOME = vim.fs.normalize(uv.os_homedir() or "")
 
 local function exe(name) return vim.fn.executable(name) == 1 end
+-- Keys as the user types them, for messages: lead("aa") is ",aa" with the
+-- default leader ("<Space>aa" with a space).
+local function lead(keys) return vim.fn.keytrans(SETTINGS.leader) .. keys end
 
 -- The curl command line for every download, followed by its own arguments.
 -- It gives up instead of waiting forever on a dead network: 10 s to
@@ -2180,13 +2184,58 @@ vim.api.nvim_create_autocmd("FileChangedShell", {
         vim.log.levels.WARN)
     elseif vim.bo[ev.buf].modified then
       vim.v.fcs_choice = ""
-      notify(("%s changed on disk and you have unsaved edits: :e! loads the disk version, :w! keeps yours.")
-        :format(name), vim.log.levels.WARN)
+      notify(("%s changed on disk and you have unsaved edits: :Longhand compare shows both; "
+        .. ":e! loads the disk version, :w! keeps yours."):format(name), vim.log.levels.WARN)
     else
       vim.v.fcs_choice = "reload"
     end
   end,
 })
+-- :Longhand compare: the file as it is on disk, read-only, on the left of
+-- the buffer, both in diff mode, each window labelled in its winbar. Merge
+-- with Neovim's own diff keys (]c [c to move, do to take the disk's version
+-- of a change), then :w! (the file on disk is newer than the buffer, so a
+-- plain :w asks first). The left side is a scratch buffer with no file
+-- behind it, so nothing there can reach the disk; closing it ends the diff.
+-- Again, from either side: closes it.
+local function compare_disk()
+  local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  if vim.b[buf].longhand_disk then return vim.api.nvim_buf_delete(buf, { force = true }) end
+  if vim.b[buf].longhand_compare and vim.api.nvim_buf_is_valid(vim.b[buf].longhand_compare) then
+    return vim.api.nvim_buf_delete(vim.b[buf].longhand_compare, { force = true })
+  end
+  local path = vim.api.nvim_buf_get_name(buf)
+  if vim.bo[buf].buftype ~= "" or path == "" or not uv.fs_stat(path) then
+    return notify("This buffer has no file on disk to compare with.", vim.log.levels.WARN)
+  end
+  local name = vim.fn.fnamemodify(path, ":~:.")
+  vim.cmd("leftabove vnew")
+  local disk, dwin = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+  vim.bo[disk].buftype, vim.bo[disk].bufhidden, vim.bo[disk].swapfile = "nofile", "wipe", false
+  vim.api.nvim_buf_set_lines(disk, 0, -1, false, vim.fn.readfile(path))
+  vim.bo[disk].filetype, vim.bo[disk].modifiable = vim.bo[buf].filetype, false
+  vim.b[disk].longhand_disk = true
+  vim.wo[dwin].winbar = "%#DiffDelete# Disk %* " .. name .. " as it is now (read-only)"
+  local before = vim.wo[win].winbar
+  vim.wo[win].winbar = "%#DiffAdd# Your buffer %* " .. name .. " with your unsaved edits; :w! saves it"
+  vim.cmd("diffthis")
+  vim.api.nvim_win_call(win, function() vim.cmd("diffthis") end)
+  vim.b[buf].longhand_compare = disk
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    buffer = disk, once = true,
+    callback = function()
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].longhand_compare = nil end
+        if vim.api.nvim_win_is_valid(win) then
+          vim.api.nvim_win_call(win, function() vim.cmd("diffoff") end)
+          vim.wo[win].winbar = before
+        end
+      end)
+    end,
+  })
+  vim.api.nvim_set_current_win(win)
+end
+
 local function check_disk()
   -- Not while a command line or the command-line window is being typed in.
   if vim.fn.getcmdwintype() ~= "" or vim.api.nvim_get_mode().mode:find("^[cr]") then return end
@@ -3589,16 +3638,36 @@ if SETTINGS.agent then
     return req
   end
 
+  -- Where a git working tree starts, and the repository behind it
+  -- (shared by all worktrees of one repository); nil outside git.
+  local function git_tree(dir)
+    local r = vim.system({ "git", "-C", dir, "rev-parse", "--path-format=absolute",
+      "--git-common-dir", "--show-toplevel" }, { text = true }):wait()
+    local common, top = (r.stdout or ""):match("^(.-)\n(.-)\n")
+    if r.code == 0 and common then return common, top end
+  end
+
   -- The text itself, once the agent's directory is known: a path relative to
   -- it ("src/main.c:L3-L9 "), so it is the path the agent would write; the
   -- full path for a file outside it. Both sides resolved first, so a link in
-  -- either path does not hide that one is inside the other.
+  -- either path does not hide that one is inside the other. An agent working
+  -- in another worktree of the same repository is pointed at its own copy of
+  -- the file: the same path from the top of its worktree.
   local function agent_text(req, dir)
     local where
     if req.file then
       local file = uv.fs_realpath(req.file) or vim.fn.fnamemodify(req.file, ":p")
       local base = dir and dir ~= "" and (uv.fs_realpath(dir) or dir) or nil
-      where = base and vim.fs.relpath(base, file) or file
+      where = base and vim.fs.relpath(base, file)
+      if base and not where then
+        local mine_repo, mine_top = git_tree(vim.fs.dirname(file))
+        local its_repo, its_top = git_tree(base)
+        if mine_repo and mine_repo == its_repo and mine_top ~= its_top then
+          file = vim.fs.joinpath(its_top, vim.fs.relpath(mine_top, file))
+          where = vim.fs.relpath(base, file)
+        end
+      end
+      where = where or file
       if req.l1 then where = where .. ":L" .. req.l1 .. (req.l2 > req.l1 and ("-L" .. req.l2) or "") end
     end
     if not req.lines then return where .. " " end
@@ -3702,7 +3771,7 @@ if SETTINGS.agent then
       vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
       if not p then return end
       tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
-      report("<leader>as now sends to " .. p[2] .. " " .. p[3])
+      report(lead("as") .. " now sends to " .. p[2] .. " " .. p[3])
     end)
   end
 
@@ -3803,7 +3872,7 @@ if SETTINGS.agent then
         :format(SETTINGS.agent_cmd), vim.log.levels.INFO)
     end
     vim.ui.select(agent_list(), {
-      prompt = "Which agent should <leader>aa run?",
+      prompt = "Which agent should " .. lead("aa") .. " run?",
       format_item = function(a)
         local mark = a[1] == vim.g.LONGHAND_AGENT and "   (current)" or ""
         return ("%-24s %-20s%s%s"):format(a[1], a[2], installed(a[2]) and "" or "   not installed", mark)
@@ -3824,8 +3893,8 @@ if SETTINGS.agent then
       end
       vim.g.LONGHAND_AGENT = a[1]
       if then_ then then_(a) else
-        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and " for <leader>aa outside tmux." or
-          "; <leader>aa starts it.") } }, false, {})
+        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and (" for " .. lead("aa") .. " outside tmux.") or
+          ("; " .. lead("aa") .. " starts it.")) } }, false, {})
       end
     end)
   end
@@ -3846,7 +3915,8 @@ if SETTINGS.agent then
   end
   local function send_builtin(req)
     if not agent_alive() then
-      return notify("No agent running here: <leader>aa starts it, then <leader>as sends.", vim.log.levels.WARN)
+      return notify(("No agent running here: %s starts it, then %s sends."):format(lead("aa"), lead("as")),
+        vim.log.levels.WARN)
     end
     agent_show(false)
     -- Put into the terminal buffer: Neovim passes it to the agent as a paste
@@ -3876,7 +3946,8 @@ if SETTINGS.agent then
   end, { desc = "Choose the agent (inside tmux: its pane)" })
   map("n", "<leader>aa", function()
     if SELF then
-      return notify("Inside tmux the agent runs in a pane of its own; <leader>as sends to it.", vim.log.levels.INFO)
+      return notify(("Inside tmux the agent runs in a pane of its own; %s sends to it."):format(lead("as")),
+        vim.log.levels.INFO)
     end
     agent_toggle()
   end, { desc = "Agent terminal (toggle)" })
@@ -3934,6 +4005,42 @@ end
 --   enabled = bool    false: declared but not installed or loaded
 --   priority          load order among start-up plugins (colour schemes first)
 -- Versions are not written here: the LOCK pins each plugin's commit.
+-- <leader>gl / <leader>gL (diffview) and <leader>gg (vim-flog), below: the
+-- history tab they opened, so that the same key closes it again and another
+-- of them replaces it. Neither command toggles by itself: each opens a new
+-- tab every time. Outside a git repository (judged from the current file's
+-- directory, or Neovim's when there is no file) only a one-line note is
+-- shown; if the plugin still refuses, its own reason, without the trace.
+-- Only a tab that appeared is kept.
+local HISTORY = {
+  repo  = { open = "DiffviewFileHistory",   close = "DiffviewClose" },
+  file  = { open = "DiffviewFileHistory %", close = "DiffviewClose" },
+  graph = { open = "Flog",                  close = "tabclose" },
+}
+local history = { tab = nil, kind = nil }
+local function history_toggle(kind)
+  if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
+    vim.api.nvim_set_current_tabpage(history.tab)
+    vim.cmd(HISTORY[history.kind].close)
+    local same = history.kind == kind
+    history.tab, history.kind = nil, nil
+    if same then return end
+  end
+  local name = vim.api.nvim_buf_get_name(0)
+  local dir = (vim.bo.buftype == "" and name ~= "") and vim.fs.dirname(name) or vim.fn.getcwd()
+  if vim.system({ "git", "-C", dir, "rev-parse", "--is-inside-work-tree" }):wait().code ~= 0 then
+    return notify("Not in a git repository: " .. vim.fn.fnamemodify(dir, ":~"), vim.log.levels.WARN)
+  end
+  local before = vim.api.nvim_get_current_tabpage()
+  local ok, err = pcall(vim.cmd, HISTORY[kind].open)
+  if not ok then
+    err = tostring(err)
+    return notify(err:match("Vim:(.*)$") or err:match("line %d+: (.*)$") or err, vim.log.levels.WARN)
+  end
+  local now = vim.api.nvim_get_current_tabpage()
+  if now ~= before then history.tab, history.kind = now, kind end
+end
+
 local plugins = {
   -- Look & feel ------------------------------------------------------------
   {
@@ -4228,6 +4335,14 @@ local plugins = {
   },
   { "tpope/vim-fugitive", cmd = { "Git", "G", "Gdiffsplit", "Gvdiffsplit", "Gread", "Gwrite", "Gblame" } },
   {
+    -- The commit graph with its branch lines, newest first: <CR> opens the
+    -- commit under the cursor, a shows every branch, g? lists the keys.
+    "rbong/vim-flog",
+    cmd = { "Flog", "Flogsplit", "Floggit" },
+    dependencies = { "tpope/vim-fugitive" },
+    keys = { { "<leader>gg", function() history_toggle("graph") end, desc = "Commit graph (toggle)" } },
+  },
+  {
     -- Every changed file in one tab: the list on the left, a side-by-side diff
     -- on the right, editable; - stages a file, R refreshes the list, g? lists
     -- the keys. The maintained fork of sindrets/diffview.nvim (unmaintained
@@ -4258,6 +4373,13 @@ local plugins = {
         end,
         desc = "Review a branch against its base",
       },
+      -- The commit history: commits listed at the bottom, newest first; the
+      -- one under the cursor shows its changed files and their diffs above.
+      -- :DiffviewFileHistory opens a new tab each time and has no toggle, so
+      -- the tab it opened is kept here: the same key again closes it, the
+      -- other key replaces it.
+      { "<leader>gl", function() history_toggle("repo") end, desc = "Commit history of the repository (toggle)" },
+      { "<leader>gL", function() history_toggle("file") end, desc = "Commit history of this file (toggle)" },
     },
   },
   {
@@ -5411,13 +5533,17 @@ sub("add", function(cmd) add_plugin(cmd.args) end, {
   nargs = 1, usage = "owner/repo | <git URL>", desc = "Declare and install a new plugin (owner/repo or a git URL)",
 })
 
+-- :Longhand compare — the file on disk beside the buffer, in diff mode (6).
+sub("compare", function() compare_disk() end,
+  { desc = "Compare this buffer with the file on disk (again: close)" })
+
 -- :Longhand agent — choose the agent <leader>aa runs outside tmux (11a).
 sub("agent", function()
   if not choose_agent then
     return notify("The agent keys are off (agent = false in SETTINGS).", vim.log.levels.INFO)
   end
   choose_agent()
-end, { desc = "Choose the AI agent <leader>aa runs outside tmux" })
+end, { desc = "Choose the AI agent " .. lead("aa") .. " runs outside tmux" })
 
 -- ---------------------------------------------------------------------------
 -- 14c. :Longhand doctor — what is present, where it came from, and what is missing
@@ -5497,7 +5623,7 @@ sub("doctor", function()
       add("             then restart tmux (tmux kill-server).")
     end
     add(("  focus      %s"):format(focus == "on" and "focus events ✓"
-      or "✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh <leader>gd on return)"))
+      or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(lead("gd"))))
     add("")
   end
   add("Where Longhand lives, and what it set aside")
