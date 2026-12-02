@@ -4349,7 +4349,17 @@ local plugins = {
     -- since 2024): the same plugin and commands, kept working on new Neovim.
     "dlyongemallo/diffview.nvim",
     cmd = { "DiffviewOpen", "DiffviewToggle", "DiffviewClose", "DiffviewFileHistory" },
-    opts = {},
+    opts = {
+      hooks = {
+        -- Diff windows do not wrap long lines. The two sides are aligned line
+        -- by line (filler lines stand in for missing ones), so a line wrapped
+        -- onto more screen rows on one side than the other shifts everything
+        -- below it. Long lines scroll sideways instead, both sides together.
+        -- The hook runs with the diff window current, so setlocal touches
+        -- only that window.
+        diff_buf_win_enter = function() vim.opt_local.wrap = false end,
+      },
+    },
     keys = {
       -- What is not committed yet: on top of the last commit, what an agent
       -- (or you) has changed since.

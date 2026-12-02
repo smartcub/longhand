@@ -137,14 +137,16 @@ With a language server: `<C-]>` definition, `gr` references, `gy` type,
 `<leader>ca` code action.
 
 The review, history and graph keys open a tab; the same key closes it. In
-their side-by-side diffs, `]c` / `[c` jump to the next / previous difference
-(`]h` / `[h` work only in files on disk). The history shows the commit under
-the cursor: its parent on the left, the commit on the right, both from your
-local repository.
+the review and history tabs, `<C-h/j/k/l>` move between the file list and the
+two sides of the diff, and `<leader>e` returns to the list. In the diff,
+`]c` / `[c` jump to the next / previous difference (`]h` / `[h` work only in
+files on disk). Long lines do not wrap there, so the sides stay aligned; `zl` /
+`zh` scroll sideways. The history shows the commit under the cursor: its
+parent on the left, the commit on the right, both from your local repository.
 
 Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and the
-plugins worth knowing, what the history compares, the start screen, the
-clipboard).
+plugins worth knowing, what the history compares, diffs without wrapping,
+the start screen, the clipboard).
 
 ## AI agents
 

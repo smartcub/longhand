@@ -440,7 +440,10 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | Links | `gx` | Open the link under the cursor in the browser |
 | Finder (`<leader>ff`, `<leader>rg`, …) | `<C-v>` / `<C-s>` / `<C-t>` | Open in a vertical split / horizontal split / tab |
 | Review (`<leader>gd`, `<leader>gD`) | `<Tab>` / `<S-Tab>` | Next / previous changed file |
+| | `<C-l>` / `<C-h>` | From the file list into the diff, from one side to the other, and back |
+| | `<leader>e` / `<leader>b` | Back to the file list / hide or show it |
 | | `]c` / `[c` | Next / previous difference in the side-by-side diff |
+| | `zl` / `zh` | Scroll long lines sideways, both sides together |
 | | `-` / `R` (in the file list) | Stage or unstage the file / refresh the list |
 | | `g?` | All of its keys |
 | Graph (`<leader>gg`) | `<CR>` / `a` | Open the commit under the cursor / show every branch |
@@ -448,7 +451,9 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | History (`<leader>gl`, `<leader>gL`) | `j` / `k`, `<CR>` | Move through commits and their files / show the diff under the cursor |
 | | `za` | Show or hide a commit's files |
 | | `<Tab>` / `<S-Tab>` | Next / previous file's diff |
-| | `]c` / `[c` | Next / previous difference in the diff above (`]h` / `[h` work only in files on disk) |
+| | `<C-k>` / `<C-j>` | From the list into the diff above, and back (`<C-l>` / `<C-h>` between its sides) |
+| | `<leader>e` / `<leader>b` | Back to the list / hide or show it |
+| | `]c` / `[c`, `zl` / `zh` | Next / previous difference in the diff above (`]h` / `[h` work only in files on disk); scroll sideways |
 | `:Git` status window | `s` / `u` | Stage / unstage the file under the cursor |
 | | `=` / `dv` | Show the changes inline / side by side |
 | | `cc` | Commit |
@@ -464,6 +469,11 @@ file after it. Both come from your local repository, not from the remote and
 not from the file on disk. Uncommitted changes are in `<leader>gd`; commits on
 the remote appear only after `git fetch`. The first commit has nothing on the
 left; a merge commit is compared with its first parent.
+
+**Diffs do not wrap.** In the review and history tabs, long lines run past the
+edge of the window instead of wrapping, so the two sides stay aligned line by
+line; `zl` / `zh` scroll both sides sideways together. Inside these tabs,
+`<leader>e` goes to their file list rather than the file tree.
 
 ### Start screen
 
