@@ -4018,6 +4018,17 @@ local HISTORY = {
   graph = { open = "Flog",                  close = "tabclose" },
 }
 local history = { tab = nil, kind = nil }
+-- Run a plugin's command; when it fails, show its own one-line reason (e.g.
+-- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
+local function run_quiet(cmd)
+  local ok, err = pcall(vim.cmd, cmd)
+  if not ok then
+    err = tostring(err)
+    notify(err:match("Vim:(.*)$") or err:match("line %d+: (.*)$") or err, vim.log.levels.WARN)
+  end
+  return ok
+end
+
 local function history_toggle(kind)
   if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
     vim.api.nvim_set_current_tabpage(history.tab)
@@ -4032,11 +4043,7 @@ local function history_toggle(kind)
     return notify("Not in a git repository: " .. vim.fn.fnamemodify(dir, ":~"), vim.log.levels.WARN)
   end
   local before = vim.api.nvim_get_current_tabpage()
-  local ok, err = pcall(vim.cmd, HISTORY[kind].open)
-  if not ok then
-    err = tostring(err)
-    return notify(err:match("Vim:(.*)$") or err:match("line %d+: (.*)$") or err, vim.log.levels.WARN)
-  end
+  if not run_quiet(HISTORY[kind].open) then return end
   local now = vim.api.nvim_get_current_tabpage()
   if now ~= before then history.tab, history.kind = now, kind end
 end
@@ -4369,6 +4376,10 @@ local plugins = {
         -- request: A...B is everything B has since it left A.
         "<leader>gD",
         function()
+          -- :DiffviewOpen works in the repository of the current directory.
+          if vim.system({ "git", "rev-parse", "--is-inside-work-tree" }):wait().code ~= 0 then
+            return notify("Not in a git repository: " .. vim.fn.fnamemodify(vim.fn.getcwd(), ":~"), vim.log.levels.WARN)
+          end
           local base = "main"
           local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true }):wait()
           if r.code == 0 and vim.trim(r.stdout) ~= "" then
@@ -4378,7 +4389,20 @@ local plugins = {
             base = "master"
           end
           vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
-            if range and vim.trim(range) ~= "" then vim.cmd("DiffviewOpen " .. vim.trim(range)) end
+            -- The answered prompt stays on the command line until something
+            -- else is shown, and opening the review shows nothing: clear it
+            -- once here. Messages that follow still appear.
+            vim.api.nvim_echo({}, false, {})
+            range = vim.trim(range or "")
+            if range == "" then return end
+            -- Diffview reports a range git does not know in several lines
+            -- (a Press ENTER prompt), then raises; ask git first and say it
+            -- in one line. Options such as --cached are left to diffview.
+            local rev = range:match("^%S+")
+            if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }):wait().code ~= 0 then
+              return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
+            end
+            run_quiet("DiffviewOpen " .. range)
           end)
         end,
         desc = "Review a branch against its base",
@@ -4458,8 +4482,15 @@ local plugins = {
       { "<F10>", function() require("dap").step_over() end, desc = "Debug: step over" },
       { "<F11>", function() require("dap").step_into() end, desc = "Debug: step into" },
       { "<F12>", function() require("dap").step_out() end, desc = "Debug: step out" },
-      { "<leader>db", function() require("dap").set_breakpoint(vim.fn.input("Breakpoint condition: ")) end,
-        desc = "Debug: conditional breakpoint" },
+      {
+        "<leader>db",
+        function()
+          local cond = vim.fn.input("Breakpoint condition: ")
+          vim.api.nvim_echo({}, false, {})   -- clear the answered prompt, as for <leader>gD
+          require("dap").set_breakpoint(cond)
+        end,
+        desc = "Debug: conditional breakpoint",
+      },
       { "<leader>dr", function() require("dap").repl.toggle() end, desc = "Debug: REPL" },
       { "<leader>du", function() require("dapui").toggle() end, desc = "Debug: UI toggle" },
     },
