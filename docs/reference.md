@@ -366,7 +366,7 @@ tools install there the first time each language is opened.
 | `<leader>fh` | Help tags |
 | `<leader>fo` | Recent files |
 | `<leader>gd` | Review uncommitted changes: every changed file in one tab (again: close) |
-| `<leader>gD` | Review a branch against its base (asks, e.g. `main...HEAD`) |
+| `<leader>gD` | Review a branch against its base (asks, e.g. `main...HEAD`; again: close) |
 | `<leader>gg` | Commit graph with its branch lines (again: close) |
 | `<leader>gl` | Commit history: commits listed below, the chosen one's diffs above (again: close) |
 | `<leader>gL` | Commit history of this file (again: close) |

@@ -4018,6 +4018,8 @@ local HISTORY = {
   graph = { open = "Flog",                  close = "tabclose" },
 }
 local history = { tab = nil, kind = nil }
+-- The tab <leader>gD opened, so the same key closes it (nil: none open).
+local review_tab = nil
 -- Run a plugin's command; when it fails, show its own one-line reason (e.g.
 -- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
 local function run_quiet(cmd)
@@ -4376,6 +4378,14 @@ local plugins = {
         -- request: A...B is everything B has since it left A.
         "<leader>gD",
         function()
+          -- Its review still open: close it, as the history keys do. Closed
+          -- some other way (<leader>gd, :DiffviewClose), the tab is gone and
+          -- the range is asked again.
+          if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
+            vim.api.nvim_set_current_tabpage(review_tab)
+            review_tab = nil
+            return vim.cmd("DiffviewClose")
+          end
           -- :DiffviewOpen works in the repository of the current directory.
           if vim.system({ "git", "rev-parse", "--is-inside-work-tree" }):wait().code ~= 0 then
             return notify("Not in a git repository: " .. vim.fn.fnamemodify(vim.fn.getcwd(), ":~"), vim.log.levels.WARN)
@@ -4402,10 +4412,14 @@ local plugins = {
             if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }):wait().code ~= 0 then
               return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
             end
-            run_quiet("DiffviewOpen " .. range)
+            local before = vim.api.nvim_get_current_tabpage()
+            if run_quiet("DiffviewOpen " .. range) then
+              local now = vim.api.nvim_get_current_tabpage()
+              if now ~= before then review_tab = now end
+            end
           end)
         end,
-        desc = "Review a branch against its base",
+        desc = "Review a branch against its base (toggle)",
       },
       -- The commit history: commits listed at the bottom, newest first; the
       -- one under the cursor shows its changed files and their diffs above.
