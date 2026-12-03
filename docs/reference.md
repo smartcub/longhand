@@ -480,10 +480,11 @@ line; `zl` / `zh` scroll both sides sideways together. Inside these tabs,
 the current file, or of the current directory when the buffer is not a file in
 one; `.` in the file tree changes the current directory. One history view
 (`<leader>gl`, `<leader>gL`, `<leader>gg`) and one branch review
-(`<leader>gD`) are open at a time: the key again closes it, pressed from a
-file of another repository (or, for `<leader>gL`, another file) it replaces
-it. `<leader>gd` opens one review per repository. Closed from inside, any of
-these views returns you to the tab it was opened from.
+(`<leader>gD`) are open at a time, and each belongs to the tab it was opened
+from: the key pressed there, or inside the view, closes it; pressed in any
+other tab, it opens one for the file there in its place. `<leader>gd` opens
+one review per repository. Closed from inside, any of these views returns you
+to the tab it was opened from.
 
 ### Start screen
 

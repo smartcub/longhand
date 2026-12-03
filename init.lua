@@ -4017,11 +4017,11 @@ local HISTORY = {
   file  = { open = "DiffviewFileHistory %", close = "DiffviewClose" },
   graph = { open = "Flog",                  close = "tabclose" },
 }
--- The history view open: its tab, kind, what it shows, and the tab it was
--- opened from (tab nil: none open).
-local history = { tab = nil, kind = nil, target = nil, origin = nil }
--- The review <leader>gD opened: its tab, repository and origin, likewise.
-local review = { tab = nil, root = nil, origin = nil }
+-- The history view open: its tab, its kind and the tab it was opened from
+-- (tab nil: none open).
+local history = { tab = nil, kind = nil, origin = nil }
+-- The review <leader>gD opened: its tab and the tab it was opened from.
+local review = { tab = nil, origin = nil }
 -- Run a plugin's command; when it fails, show its own one-line reason (e.g.
 -- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
 local function run_quiet(cmd)
@@ -4059,39 +4059,26 @@ local function close_view(tab, cmd, from, origin)
   if back and vim.api.nvim_tabpage_is_valid(back) then vim.api.nvim_set_current_tabpage(back) end
 end
 
--- What a history view of `kind` would show from here: for "file" the
--- current file (nil when the buffer is not a file), otherwise `root`.
-local function history_target(kind, root)
-  if kind ~= "file" then return root end
-  local name = vim.api.nvim_buf_get_name(0)
-  if vim.bo.buftype == "" and name ~= "" then return vim.fs.normalize(name) end
-end
-
--- One history view at a time. The same view again (same kind, same
--- repository, or for "file" the same file) closes it; any other replaces it
--- in one press. Pressed inside the open view, the same kind closes it. When
--- it cannot be told (no file, no repository here), it closes, as before.
+-- One history view at a time, and it belongs to the tab it was opened from.
+-- The same key pressed there, or inside the view, closes it; pressed in any
+-- other tab, it closes the view and opens one for the file there. Another
+-- kind replaces it wherever it is pressed.
 local function history_toggle(kind)
   local from = vim.api.nvim_get_current_tabpage()
   if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
-    local same = kind == history.kind
-    if same and from ~= history.tab then
-      local target = history_target(kind, kind ~= "file" and repo_root() or nil)
-      same = target == nil or target == history.target
-    end
+    local same = kind == history.kind and (from == history.tab or from == history.origin)
     close_view(history.tab, HISTORY[history.kind].close, from, history.origin)
-    history.tab, history.kind, history.target, history.origin = nil, nil, nil, nil
+    history.tab, history.kind, history.origin = nil, nil, nil
     if same then return end
   end
   local root, tried = repo_root()
   if not root then
     return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
   end
-  local target = history_target(kind, root)
   local before = vim.api.nvim_get_current_tabpage()
   if not run_quiet(HISTORY[kind].open) then return end
   local now = vim.api.nvim_get_current_tabpage()
-  if now ~= before then history.tab, history.kind, history.target, history.origin = now, kind, target, before end
+  if now ~= before then history.tab, history.kind, history.origin = now, kind, before end
 end
 
 local plugins = {
@@ -4441,17 +4428,16 @@ local plugins = {
         -- request: A...B is everything B has since it left A.
         "<leader>gD",
         function()
-          -- Its review still open: as the history keys, the same repository's
-          -- review closes and another repository's is replaced; pressed in
-          -- the review itself, or with no repository here, it closes. Closed
+          -- Its review still open: as the history keys, pressed in the tab it
+          -- was opened from or inside it, it closes; pressed in any other
+          -- tab, it closes and asks for a review of the file there. Closed
           -- some other way (<leader>gd, :DiffviewClose), the tab is gone and
           -- the range is asked again.
           local from = vim.api.nvim_get_current_tabpage()
           if review.tab and vim.api.nvim_tabpage_is_valid(review.tab) then
-            local here = from ~= review.tab and repo_root() or nil
-            local same = from == review.tab or here == nil or here == review.root
+            local same = from == review.tab or from == review.origin
             close_view(review.tab, "DiffviewClose", from, review.origin)
-            review.tab, review.root, review.origin = nil, nil, nil
+            review.tab, review.origin = nil, nil
             if same then return end
           end
           -- The repository diffview will open: git is asked there.
@@ -4485,7 +4471,7 @@ local plugins = {
             if run_quiet("DiffviewOpen " .. range) then
               local now = vim.api.nvim_get_current_tabpage()
               if now ~= before then
-                review.tab, review.root, review.origin = now, root, before
+                review.tab, review.origin = now, before
                 vim.api.nvim_tabpage_set_var(now, "longhand_origin", before)   -- for <leader>gd
               end
             end
