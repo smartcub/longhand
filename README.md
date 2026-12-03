@@ -217,6 +217,7 @@ change until `:Longhand pin`.
 |:--|:--|:--|
 | `leader` | `","` | Leader key |
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
+| `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |

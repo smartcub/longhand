@@ -197,6 +197,7 @@ local LOCK = {
 local SETTINGS = {
   leader          = ",",     -- <leader> in every mapping below
   format_on_save  = true,    -- toggle at runtime with <leader>tf
+  snippet_tab     = true,    -- <Tab> in a snippet jumps to the next field; false: it picks from the menu first
   debug           = true,    -- DAP support; adapters still download on first <F5>
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -4212,6 +4213,27 @@ local plugins = {
     dependencies = { "rafamadriz/friendly-snippets", { "L3MON4D3/LuaSnip", version = "v2.*" } },
     config = function()
       local ls = require("luasnip")
+      if SETTINGS.snippet_tab then
+        -- <Tab> jumps while a snippet is active (below), so a snippet must
+        -- end once the cursor leaves it: otherwise <Tab> elsewhere would pull
+        -- the cursor back into its fields. Deleted snippets are dropped too.
+        ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
+        -- Leaving Insert (or Select) mode for Normal mode ends it as well, even
+        -- with the cursor still inside it. LuaSnip passes through Normal mode
+        -- for a moment when it selects a field, within the same keys; so the
+        -- check waits until those keys are done and ends the snippet only if
+        -- Normal mode is where they left the editor.
+        vim.api.nvim_create_autocmd("ModeChanged", {
+          pattern = "[is]:n",
+          callback = function()
+            vim.schedule(function()
+              if vim.api.nvim_get_mode().mode == "n" and (ls.jumpable(1) or ls.jumpable(-1)) then
+                ls.unlink_current()
+              end
+            end)
+          end,
+        })
+      end
       require("luasnip.loaders.from_vscode").lazy_load()
       -- File header template for C/C++/assembly: type `filehdr`, accept it.
       local filehdr = ls.parser.parse_snippet("filehdr", table.concat({
@@ -4222,15 +4244,19 @@ local plugins = {
 
       require("blink.cmp").setup({
         snippets = { preset = "luasnip" },
-        -- Completion keys: <Tab>/<S-Tab> and the arrows select an item (in a
-        -- snippet, <Tab>/<S-Tab> jump between its fields); <CR> accepts only
-        -- an item selected that way. Nothing is preselected, so <CR> with no
-        -- selection is a plain newline: a word is never inserted unseen.
+        -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
+        -- accepts only an item selected that way. Nothing is preselected, so
+        -- <CR> with no selection is a plain newline: a word is never inserted
+        -- unseen. In a snippet (a function's arguments, say), <Tab>/<S-Tab>
+        -- move between its fields even while the menu is open, and the arrows
+        -- pick from the menu; with snippet_tab = false the menu comes first.
         keymap = {
           preset = "none",
           ["<CR>"]      = { "accept", "fallback" },
-          ["<Tab>"]     = { "select_next", "snippet_forward", "fallback" },
-          ["<S-Tab>"]   = { "select_prev", "snippet_backward", "fallback" },
+          ["<Tab>"]     = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
+                            or { "select_next", "snippet_forward", "fallback" },
+          ["<S-Tab>"]   = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
+                            or { "select_prev", "snippet_backward", "fallback" },
           ["<Down>"]    = { "select_next", "fallback" },
           ["<Up>"]      = { "select_prev", "fallback" },
           ["<C-space>"] = { "show", "show_documentation", "hide_documentation" },

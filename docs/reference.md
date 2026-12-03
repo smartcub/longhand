@@ -409,7 +409,7 @@ straight there when there is one.
 | Insert | `<Left>` at column 1 | Move to the end of the previous line |
 | Insert | `<Right>` at end of line | Move to the start of the next line |
 | Insert | `<CR>` | Accept the selected completion item; with none selected, a plain newline |
-| Insert | `<Tab>` / `<S-Tab>` | Next / previous item, or jump within a snippet |
+| Insert | `<Tab>` / `<S-Tab>` | In a snippet: next / previous field, even with the menu open (pick items there with `<Up>` / `<Down>`); otherwise: next / previous item. A snippet ends once the cursor leaves it or you press `<Esc>` ([`snippet_tab`](#settings)) |
 | Insert | `<Up>` / `<Down>` | Previous / next item while the menu is open |
 | Insert | `<C-Space>` | Open completion / toggle documentation |
 | Insert | `<C-k>` | Toggle signature help |
@@ -813,6 +813,7 @@ The `SETTINGS` table near the top of `init.lua`:
 |:--|:--|:--|
 | `leader` | `","` | Leader key |
 | `format_on_save` | `true` | Initial state; toggle at runtime with `<leader>tf`. Applies only where the project has adopted the formatter ([Formatting on save](#formatting-on-save)) |
+| `snippet_tab` | `true` | In a snippet, `<Tab>` / `<S-Tab>` move between fields even while the completion menu is open, and the snippet ends once the cursor leaves it or you return to Normal mode. `false`: they pick from the menu first, and a snippet stays active after you leave it |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
