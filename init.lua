@@ -4017,9 +4017,11 @@ local HISTORY = {
   file  = { open = "DiffviewFileHistory %", close = "DiffviewClose" },
   graph = { open = "Flog",                  close = "tabclose" },
 }
-local history = { tab = nil, kind = nil }
--- The tab <leader>gD opened, so the same key closes it (nil: none open).
-local review_tab = nil
+-- The history view open: its tab, kind, what it shows, and the tab it was
+-- opened from (tab nil: none open).
+local history = { tab = nil, kind = nil, target = nil, origin = nil }
+-- The review <leader>gD opened: its tab, repository and origin, likewise.
+local review = { tab = nil, root = nil, origin = nil }
 -- Run a plugin's command; when it fails, show its own one-line reason (e.g.
 -- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
 local function run_quiet(cmd)
@@ -4031,23 +4033,65 @@ local function run_quiet(cmd)
   return ok
 end
 
+-- The repository a review key works in, found the way diffview finds it:
+-- the current file's, else the current directory's. Returns its top-level
+-- directory; nil and the directory tried first when neither is in one.
+local function repo_root()
+  local name = vim.api.nvim_buf_get_name(0)
+  local dirs = {}
+  if vim.bo.buftype == "" and name ~= "" then dirs[1] = vim.fs.dirname(name) end
+  dirs[#dirs + 1] = vim.fn.getcwd()
+  for _, dir in ipairs(dirs) do
+    local r = vim.system({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true }):wait()
+    if r.code == 0 and vim.trim(r.stdout) ~= "" then return vim.trim(r.stdout) end
+  end
+  return nil, dirs[1]
+end
+
+-- Close the view in `tab`, then go back to the tab the key was pressed in,
+-- or, pressed inside the view, to the tab it was opened from: closing a tab
+-- leaves you wherever Neovim chooses, and what opens next must be judged
+-- from the file you were in.
+local function close_view(tab, cmd, from, origin)
+  vim.api.nvim_set_current_tabpage(tab)
+  run_quiet(cmd)
+  local back = from ~= tab and from or origin
+  if back and vim.api.nvim_tabpage_is_valid(back) then vim.api.nvim_set_current_tabpage(back) end
+end
+
+-- What a history view of `kind` would show from here: for "file" the
+-- current file (nil when the buffer is not a file), otherwise `root`.
+local function history_target(kind, root)
+  if kind ~= "file" then return root end
+  local name = vim.api.nvim_buf_get_name(0)
+  if vim.bo.buftype == "" and name ~= "" then return vim.fs.normalize(name) end
+end
+
+-- One history view at a time. The same view again (same kind, same
+-- repository, or for "file" the same file) closes it; any other replaces it
+-- in one press. Pressed inside the open view, the same kind closes it. When
+-- it cannot be told (no file, no repository here), it closes, as before.
 local function history_toggle(kind)
+  local from = vim.api.nvim_get_current_tabpage()
   if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
-    vim.api.nvim_set_current_tabpage(history.tab)
-    vim.cmd(HISTORY[history.kind].close)
-    local same = history.kind == kind
-    history.tab, history.kind = nil, nil
+    local same = kind == history.kind
+    if same and from ~= history.tab then
+      local target = history_target(kind, kind ~= "file" and repo_root() or nil)
+      same = target == nil or target == history.target
+    end
+    close_view(history.tab, HISTORY[history.kind].close, from, history.origin)
+    history.tab, history.kind, history.target, history.origin = nil, nil, nil, nil
     if same then return end
   end
-  local name = vim.api.nvim_buf_get_name(0)
-  local dir = (vim.bo.buftype == "" and name ~= "") and vim.fs.dirname(name) or vim.fn.getcwd()
-  if vim.system({ "git", "-C", dir, "rev-parse", "--is-inside-work-tree" }):wait().code ~= 0 then
-    return notify("Not in a git repository: " .. vim.fn.fnamemodify(dir, ":~"), vim.log.levels.WARN)
+  local root, tried = repo_root()
+  if not root then
+    return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
   end
+  local target = history_target(kind, root)
   local before = vim.api.nvim_get_current_tabpage()
   if not run_quiet(HISTORY[kind].open) then return end
   local now = vim.api.nvim_get_current_tabpage()
-  if now ~= before then history.tab, history.kind = now, kind end
+  if now ~= before then history.tab, history.kind, history.target, history.origin = now, kind, target, before end
 end
 
 local plugins = {
@@ -4378,24 +4422,30 @@ local plugins = {
         -- request: A...B is everything B has since it left A.
         "<leader>gD",
         function()
-          -- Its review still open: close it, as the history keys do. Closed
+          -- Its review still open: as the history keys, the same repository's
+          -- review closes and another repository's is replaced; pressed in
+          -- the review itself, or with no repository here, it closes. Closed
           -- some other way (<leader>gd, :DiffviewClose), the tab is gone and
           -- the range is asked again.
-          if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
-            vim.api.nvim_set_current_tabpage(review_tab)
-            review_tab = nil
-            return vim.cmd("DiffviewClose")
+          local from = vim.api.nvim_get_current_tabpage()
+          if review.tab and vim.api.nvim_tabpage_is_valid(review.tab) then
+            local here = from ~= review.tab and repo_root() or nil
+            local same = from == review.tab or here == nil or here == review.root
+            close_view(review.tab, "DiffviewClose", from, review.origin)
+            review.tab, review.root, review.origin = nil, nil, nil
+            if same then return end
           end
-          -- :DiffviewOpen works in the repository of the current directory.
-          if vim.system({ "git", "rev-parse", "--is-inside-work-tree" }):wait().code ~= 0 then
-            return notify("Not in a git repository: " .. vim.fn.fnamemodify(vim.fn.getcwd(), ":~"), vim.log.levels.WARN)
+          -- The repository diffview will open: git is asked there.
+          local root, tried = repo_root()
+          if not root then
+            return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
           end
           local base = "main"
-          local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true }):wait()
+          local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true, cwd = root }):wait()
           if r.code == 0 and vim.trim(r.stdout) ~= "" then
             base = vim.trim(r.stdout)
-          elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }):wait().code == 0
-            and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }):wait().code ~= 0 then
+          elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }, { cwd = root }):wait().code == 0
+            and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }, { cwd = root }):wait().code ~= 0 then
             base = "master"
           end
           vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
@@ -4409,13 +4459,13 @@ local plugins = {
             -- (a Press ENTER prompt), then raises; ask git first and say it
             -- in one line. Options such as --cached are left to diffview.
             local rev = range:match("^%S+")
-            if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }):wait().code ~= 0 then
+            if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }, { cwd = root }):wait().code ~= 0 then
               return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
             end
             local before = vim.api.nvim_get_current_tabpage()
             if run_quiet("DiffviewOpen " .. range) then
               local now = vim.api.nvim_get_current_tabpage()
-              if now ~= before then review_tab = now end
+              if now ~= before then review.tab, review.root, review.origin = now, root, before end
             end
           end)
         end,

@@ -460,6 +460,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | Oil (`-`) | `Enter` / `-` | Open / go to the parent directory |
 | | Rename or delete lines, then `:w` | Rename or delete the files |
 | File tree (`<leader>e`) | `a` / `d` / `r` | New / delete / rename |
+| | `.` | Make the folder under the cursor the root of the tree and the current directory (of this tab) |
 | Anywhere | `<leader>` then wait | which-key lists every `<leader>` key |
 
 **What the history compares.** In `<leader>gl` and `<leader>gL` the two
@@ -474,6 +475,15 @@ left; a merge commit is compared with its first parent.
 edge of the window instead of wrapping, so the two sides stay aligned line by
 line; `zl` / `zh` scroll both sides sideways together. Inside these tabs,
 `<leader>e` goes to their file list rather than the file tree.
+
+**Which repository.** The review and history keys work in the repository of
+the current file, or of the current directory when the buffer is not a file
+in one; `.` in the file tree changes the current directory. One history view
+(`<leader>gl`, `<leader>gL`, `<leader>gg`) and one branch review
+(`<leader>gD`) are open at a time: the key again closes it, pressed from a
+file of another repository (or, for `<leader>gL`, another file) it replaces
+it, and closing returns to the tab it was opened from. `<leader>gd` opens one
+review per repository.
 
 ### Start screen
 

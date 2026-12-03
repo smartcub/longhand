@@ -117,7 +117,7 @@ update-unsafe checklist, moving to another machine), [Commands](docs/reference.m
 | Key | Action |
 |:--|:--|
 | `<C-p>`, `<leader>ff` / `fo` / `fb` / `rg` | Find files / recent / buffers / grep |
-| `<leader>e`, `-` | File tree, Oil (edit a directory as text) |
+| `<leader>e`, `-` | File tree (`.` there makes a folder the current directory), Oil (edit a directory as text) |
 | `<C-h/j/k/l>` | Move between windows |
 | `<F2>` / `<F3>` | Previous / next buffer |
 | `<C-\>` | Floating terminal |
@@ -136,13 +136,14 @@ With a language server: `<C-]>` definition, `gr` references, `gy` type,
 `gI` implementation, `K` docs, `]g` / `[g` diagnostics, `<leader>rn` rename,
 `<leader>ca` code action.
 
-The review, history and graph keys open a tab; the same key closes it. In
-the review and history tabs, `<C-h/j/k/l>` move between the file list and the
-two sides of the diff, and `<leader>e` returns to the list. In the diff,
-`]c` / `[c` jump to the next / previous difference (`]h` / `[h` work only in
-files on disk). Long lines do not wrap there, so the sides stay aligned; `zl` /
-`zh` scroll sideways. The history shows the commit under the cursor: its
-parent on the left, the commit on the right, both from your local repository.
+The review, history and graph keys open a tab for the repository of the
+current file; the same key closes it. In the review and history tabs,
+`<C-h/j/k/l>` move between the file list and the two sides of the diff, and
+`<leader>e` returns to the list. In the diff, `]c` / `[c` jump to the next /
+previous difference (`]h` / `[h` work only in files on disk). Long lines do
+not wrap there, so the sides stay aligned; `zl` / `zh` scroll sideways. The
+history shows the commit under the cursor: its parent on the left, the commit
+on the right, both from your local repository.
 
 Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and the
 plugins worth knowing, what the history compares, diffs without wrapping,
