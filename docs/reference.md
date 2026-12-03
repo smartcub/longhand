@@ -459,6 +459,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | | `cc` | Commit |
 | Oil (`-`) | `Enter` / `-` | Open / go to the parent directory |
 | | Rename or delete lines, then `:w` | Rename or delete the files |
+| | `` ` `` / `g~` | Make the directory shown the current directory (`g~`: of this tab only) |
 | File tree (`<leader>e`) | `a` / `d` / `r` | New / delete / rename |
 | | `.` | Make the folder under the cursor the root of the tree and the current directory (of this tab) |
 | Anywhere | `<leader>` then wait | which-key lists every `<leader>` key |

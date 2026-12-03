@@ -117,7 +117,7 @@ update-unsafe checklist, moving to another machine), [Commands](docs/reference.m
 | Key | Action |
 |:--|:--|
 | `<C-p>`, `<leader>ff` / `fo` / `fb` / `rg` | Find files / recent / buffers / grep |
-| `<leader>e`, `-` | File tree (`.` there makes a folder the current directory), Oil (edit a directory as text) |
+| `<leader>e`, `-` | File tree (`.` there makes a folder the current directory), Oil (edit a directory as text; `` ` `` there makes it the current directory) |
 | `<C-h/j/k/l>` | Move between windows |
 | `<F2>` / `<F3>` | Previous / next buffer |
 | `<C-\>` | Floating terminal |
