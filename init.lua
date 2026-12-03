@@ -4243,6 +4243,13 @@ local plugins = {
           list = { selection = { preselect = false, auto_insert = false } },
           documentation = { auto_show = true, auto_show_delay_ms = 300 },
         },
+        -- The command line (: / ?) has blink's own settings, which preselect
+        -- the first item. With the menu already open (typing on after a
+        -- <Tab>), that item is only highlighted, not inserted, and <Tab>
+        -- moves past it to the second. Nothing preselected, as above: <Tab>
+        -- starts at the first. <Esc> / <C-c> leave the command line, <C-e>
+        -- closes the menu and keeps what was typed.
+        cmdline = { completion = { list = { selection = { preselect = false } } } },
         signature = { enabled = true },
         sources = { default = { "lsp", "path", "snippets", "buffer" } },
         fuzzy = { implementation = "prefer_rust_with_warning" },

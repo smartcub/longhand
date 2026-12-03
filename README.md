@@ -136,6 +136,9 @@ With a language server: `<C-]>` definition, `gr` references, `gy` type,
 `gI` implementation, `K` docs, `]g` / `[g` diagnostics, `<leader>rn` rename,
 `<leader>ca` code action.
 
+On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
+closes the menu and keeps what you typed.
+
 The review, history and graph keys open a tab for the repository of the
 current file; the same key closes it. In the review and history tabs,
 `<C-h/j/k/l>` move between the file list and the two sides of the diff, and

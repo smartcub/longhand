@@ -414,6 +414,9 @@ straight there when there is one.
 | Insert | `<C-Space>` | Open completion / toggle documentation |
 | Insert | `<C-k>` | Toggle signature help |
 | Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
+| Command line | `<Tab>` / `<S-Tab>` | Complete: next / previous item, starting with the first |
+| Command line | `<C-e>` | Close the completion menu, keeping what you typed (`<Esc>` leaves the command line) |
+| Command line | `<Left>` / `<Right>` | While the menu is open: previous / next item (close it with `<C-e>` to move the cursor) |
 | Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it; in the agent terminal of `<leader>aa`, `<Esc>` goes to the agent and `<C-q>` returns) |
 
 The sign column marks lines changed since the last commit: green `┃` added,
