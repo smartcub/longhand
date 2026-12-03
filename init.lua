@@ -4416,7 +4416,26 @@ local plugins = {
     keys = {
       -- What is not committed yet: on top of the last commit, what an agent
       -- (or you) has changed since.
-      { "<leader>gd", "<cmd>DiffviewToggle<cr>", desc = "Review uncommitted changes (toggle)" },
+      {
+        -- diffview's own toggle: one review per repository. A review this key
+        -- (or <leader>gD) opened carries the tab it was opened from in the
+        -- tab variable t:longhand_origin, which goes away with the tab;
+        -- closing it from inside returns there instead of to whatever tab
+        -- Neovim picks. Without that tab, Neovim's choice stands.
+        "<leader>gd",
+        function()
+          local from = vim.api.nvim_get_current_tabpage()
+          local origin = vim.t.longhand_origin
+          if not run_quiet("DiffviewToggle") then return end
+          local now = vim.api.nvim_get_current_tabpage()
+          if vim.api.nvim_tabpage_is_valid(from) then
+            if now ~= from then vim.api.nvim_tabpage_set_var(now, "longhand_origin", from) end
+          elseif origin and vim.api.nvim_tabpage_is_valid(origin) then
+            vim.api.nvim_set_current_tabpage(origin)
+          end
+        end,
+        desc = "Review uncommitted changes (toggle)",
+      },
       {
         -- A whole branch against its base, e.g. an agent's branch or a pull
         -- request: A...B is everything B has since it left A.
@@ -4465,7 +4484,10 @@ local plugins = {
             local before = vim.api.nvim_get_current_tabpage()
             if run_quiet("DiffviewOpen " .. range) then
               local now = vim.api.nvim_get_current_tabpage()
-              if now ~= before then review.tab, review.root, review.origin = now, root, before end
+              if now ~= before then
+                review.tab, review.root, review.origin = now, root, before
+                vim.api.nvim_tabpage_set_var(now, "longhand_origin", before)   -- for <leader>gd
+              end
             end
           end)
         end,

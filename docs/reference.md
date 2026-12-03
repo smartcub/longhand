@@ -477,13 +477,13 @@ line; `zl` / `zh` scroll both sides sideways together. Inside these tabs,
 `<leader>e` goes to their file list rather than the file tree.
 
 **Which repository.** The review and history keys work in the repository of
-the current file, or of the current directory when the buffer is not a file
-in one; `.` in the file tree changes the current directory. One history view
+the current file, or of the current directory when the buffer is not a file in
+one; `.` in the file tree changes the current directory. One history view
 (`<leader>gl`, `<leader>gL`, `<leader>gg`) and one branch review
 (`<leader>gD`) are open at a time: the key again closes it, pressed from a
 file of another repository (or, for `<leader>gL`, another file) it replaces
-it, and closing returns to the tab it was opened from. `<leader>gd` opens one
-review per repository.
+it. `<leader>gd` opens one review per repository. Closed from inside, any of
+these views returns you to the tab it was opened from.
 
 ### Start screen
 
