@@ -5710,11 +5710,17 @@ local function show_report(title, L)
   -- A scratch buffer (not listed, never saved); bufhidden = "wipe" deletes it
   -- as soon as its window closes.
   local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, L)
+  -- An entry may hold several lines (a tool's error output, say), but a
+  -- buffer line cannot hold a line break: split them, and drop a final one.
+  local lines = {}
+  for _, entry in ipairs(L) do
+    vim.list_extend(lines, vim.split((entry:gsub("\r?\n$", "")), "\r?\n"))
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
   local w = math.min(vim.o.columns - 4, 120)
-  local h = math.min(vim.o.lines - 4, #L)
+  local h = math.min(vim.o.lines - 4, #lines)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor", width = w, height = h, border = "rounded",
     row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
@@ -5828,7 +5834,11 @@ sub("doctor", function()
     end
     if lang.dap then parts[#parts + 1] = "debug:" .. lang.dap end
     add(("  %-22s %s"):format(lang.label, table.concat(parts, "  ")))
-    for _, problem in ipairs(P.failed[id] or {}) do add("      ! " .. problem) end
+    -- A reason can run over several lines (a tool's error output, say):
+    -- indent the lines after the first under its text.
+    for _, problem in ipairs(P.failed[id] or {}) do
+      add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
+    end
   end
   add("")
   local links = read_records("clangd-links.tsv")
