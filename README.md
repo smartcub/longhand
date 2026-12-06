@@ -126,6 +126,7 @@ update-unsafe checklist, moving to another machine), [Commands](docs/reference.m
 | `<leader>f`, `<leader>tf` | Format now, toggle format-on-save |
 | `<leader>o`, `<leader>u` | Outline, undo tree |
 | `]h` / `[h`, `<leader>hp` / `hr` / `hb` | Git change: next / previous, preview / undo / blame |
+| `mm`, `m<Space>` | Highlight this line (again: clear it), clear every highlighted line in the buffer |
 | `<leader>gd` / `gD` | Review uncommitted changes / a branch against its base |
 | `<leader>gl` / `gL` / `gg` | Commit history / of this file / graph with branch lines |
 | `<leader>as` / `at` / `aa` | AI agent: send, choose, terminal ([AI agents](#ai-agents)) |

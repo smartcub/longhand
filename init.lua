@@ -2167,6 +2167,38 @@ vim.api.nvim_create_autocmd("TextYankPost", {
   callback = function() vim.hl.on_yank({ timeout = 150 }) end,
 })
 
+-- Highlighted lines, for this session: in Normal mode, mm highlights the line
+-- under the cursor, or clears it if it is highlighted; m<Space> clears every
+-- highlighted line in the buffer. A count is ignored. Each is an extmark, so
+-- it follows its line as lines are added or deleted above it; deleting the
+-- line hides it (invalidate), and undoing the deletion brings it back. mm takes
+-- the place of mark m; ma, mb and the other marks are as they were.
+local line_marks = vim.api.nvim_create_namespace("longhand_line_marks")
+local function line_marks_colour()
+  -- Solarized's yellow, darkened to a background, as a changed line in a diff
+  -- is: plain to see, and not the cursor line's colour.
+  vim.api.nvim_set_hl(0, "LonghandLineMark", { bg = vim.o.background == "light" and "#f5e7b6" or "#3d3a00" })
+end
+line_marks_colour()
+vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
+vim.keymap.set("n", "mm", function()
+  local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+  local cleared = false
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, { row, 0 }, { row, -1 }, { details = true })) do
+    -- A hidden one (its line was deleted) is not a highlight: drop it.
+    if not m[4].invalid then cleared = true end
+    vim.api.nvim_buf_del_extmark(0, line_marks, m[1])
+  end
+  if not cleared then
+    vim.api.nvim_buf_set_extmark(0, line_marks, row, 0, {
+      line_hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
+    })
+  end
+end, { desc = "Highlight this line, or clear it" })
+vim.keymap.set("n", "m<Space>", function()
+  vim.api.nvim_buf_clear_namespace(0, line_marks, 0, -1)
+end, { desc = "Clear the highlighted lines in this buffer" })
+
 -- Files another program changes (an AI agent, git, a formatter) show at once.
 -- :checktime compares each loaded file's time on disk with the buffer's; it
 -- runs every second, and also on entering Neovim or a buffer. A timer, not

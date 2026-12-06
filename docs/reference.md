@@ -349,6 +349,8 @@ tools install there the first time each language is opened.
 | `<F9>` | Toggle breakpoint |
 | `<F10>` / `<F11>` / `<F12>` | Step over / into / out |
 | `]h` / `[h` | Next / previous git change (in files tracked by git) |
+| `mm` | Highlight this line; on a highlighted line, clear it. A highlight moves with its line as you edit and lasts until Neovim exits. Mark `m` gives way to it; `ma`, `mb` and the other marks are unchanged |
+| `m<Space>` | Clear every highlighted line in this buffer |
 | `<leader><leader><Space>` | Clear search highlight |
 | `<leader><leader>ev` | Edit `init.lua` |
 | `<leader>aa` | Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents)) |
