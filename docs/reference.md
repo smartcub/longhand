@@ -27,6 +27,7 @@ uninstalling restores it.
 <p align="center">
   <a href="#online-install">Online install</a> ·
   <a href="#local-install">Local install</a> ·
+  <a href="#your-terminal-tmux-and-shell">Terminal and tmux</a> ·
   <a href="#uninstall">Uninstall</a> ·
   <a href="#generations">Generations</a> ·
   <a href="#keymaps">Keymaps</a> ·
@@ -153,7 +154,8 @@ since the version depends on your project:
 builds when a language server requires them.
 
 > Install a Nerd Font (e.g. **MesloLGS NF**) on the machine that runs your
-> terminal; over SSH that is your local machine.
+> terminal; over SSH that is your local machine. More for the terminal, tmux
+> and your shell: [Your terminal, tmux and shell](#your-terminal-tmux-and-shell).
 
 ### Network access
 
@@ -201,6 +203,77 @@ is reverted. An error is handled the same way. The message
 `Nvim: Caught deadly signal 'SIGINT'` that Neovim prints first is expected.
 System packages installed during the run are kept. Cancelling an import
 restores the previous generation, which may take a few minutes.
+
+---
+
+## Your terminal, tmux and shell
+
+<p align="right"><a href="#quick-links">↑ Back to links</a></p>
+
+Settings that live outside Longhand: in the terminal you type into, in tmux,
+and in your shell's startup file. Longhand works without them; each one fixes
+something you would otherwise notice.
+
+### Terminal
+
+The terminal program on the computer in front of you; over SSH, that is your
+own computer, not the server.
+
+- **A Nerd Font** (e.g. MesloLGS NF), for the icons in the file tree, the
+  status line and the menus ([Requirements](#requirements)).
+- **OSC 52**, so that copying over SSH reaches your computer's clipboard
+  ([Clipboard](#clipboard)). Hold **Shift** while dragging to use the
+  terminal's own selection instead.
+- If `<C-h>` / `<C-l>` do not move between windows, the terminal keeps them
+  for itself: `<C-Left>` / `<C-Right>` do the same
+  ([Keymaps](#global-normal-mode)).
+- **Windows**: use Windows Terminal. In the old console (conhost) the
+  installer's warnings are not shown in red.
+- **Tabby**:
+  - It drops copies longer than about 750 bytes over OSC 52: hold **Shift**
+    and select with the mouse instead.
+  - Set Settings → Terminal → Mouse → Right click to **Off**. Otherwise
+    right-click → Copy also pastes the text after the cursor, once the menu
+    closes. "Paste if no selection, else copy" pastes too, because text
+    selected in Neovim is not the terminal's own selection.
+
+### tmux
+
+Five lines for `~/.tmux.conf`:
+
+```
+set -g default-terminal "tmux-256color"            # full colour; without these two lines
+set -as terminal-features ",*:RGB"                 #   tmux shows a grey background
+set -g set-clipboard on                            # copying over SSH reaches your computer
+set -g focus-events on                             # <leader>gd refreshes when you come back
+bind A split-window -hb -c "#{pane_current_path}"  # prefix A: a pane on the left, for an agent
+```
+
+Then run `tmux kill-server` and start tmux again; that ends every tmux
+session, so save your work first. In tmux, `:Longhand doctor` checks the
+colours and `focus-events`. The last line is a convenience for
+[opening an agent's pane](#working-with-ai-agents).
+
+### Shell startup file
+
+- **`~/.local/bin` first on `PATH`**: the installer offers to add the line
+  ([What installing changes](#what-installing-changes)). `type -a nvim`
+  lists every `nvim` in order; the first must be `~/.local/bin/nvim`.
+- **Other programs open Longhand too** (`crontab -e`, `sudoedit` …) with this
+  line in `~/.profile`:
+
+  ```bash
+  export EDITOR=nvim VISUAL=nvim
+  ```
+
+  For git alone, the installer's `--git-editor` sets `core.editor`
+  ([Options](#options)).
+- **Variables an agent needs** (a proxy, an API key) belong in the startup
+  file, and the agent is started from a shell prompt: in tmux, split first,
+  then type its command in the new pane. Started as
+  `tmux split-window <command>`, it gets the tmux server's environment,
+  which may lack them, and its pane closes when it exits
+  ([Working with AI agents](#working-with-ai-agents)).
 
 ---
 
@@ -339,7 +412,7 @@ tools install there the first time each language is opened.
 | `-` | Oil (edit the parent directory as a buffer) |
 | `<C-]>` | Go to definition (LSP, else tags) |
 | `<C-h>` `<C-j>` `<C-k>` `<C-l>` | Window left / down / up / right |
-| `<C-Left>`, `<C-Right>` | Window left / right (for terminals that eat `<C-h>`/`<C-l>`) |
+| `<C-Left>`, `<C-Right>` | Window left / right (for terminals that eat `<C-h>`/`<C-l>`: [Terminal](#terminal)) |
 | `<C-p>` | Find files |
 | `<C-\>` | Toggle floating terminal |
 | `<F2>` / `<F3>` | Previous / next buffer |
@@ -510,8 +583,10 @@ the logo is left out when it does not fit.
 Locally, `unnamedplus` uses the system clipboard. **Over SSH**, and on a
 Linux machine without a clipboard tool (for example after `sudo -i` or `su` on
 a server), copying uses **OSC 52**, which places the text on the clipboard of
-the computer your terminal runs on; pasting uses an internal cache. In tmux, set `set -g set-clipboard on`. Hold **Shift** while
-dragging to use the terminal's own selection.
+the computer your terminal runs on; pasting uses an internal cache. The
+terminal must support OSC 52, and tmux must let it through
+(`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
+terminal's own selection.
 
 ---
 
@@ -612,6 +687,8 @@ in `~/.tmux.conf`:
 bind A split-window -hb -c "#{pane_current_path}"
 ```
 
+The other lines worth having in `~/.tmux.conf` are in [tmux](#tmux).
+
 ### Notes on particular agents
 
 **DeepSeek Harness (dsh).** `dsh` starts a profile, and the terminal
@@ -678,8 +755,10 @@ and the installed file (`~/.local/bin/nvim -l ~/.config/nvim/init.lua …`):
 ```bash
 nvim --clean file.c               # stock Neovim: no configuration, no plugins
 NVIM_APPNAME=nvim-orig nvim       # your previous configuration (if you had one)
-export EDITOR=nvim VISUAL=nvim    # in ~/.profile: crontab -e, sudoedit, … open Longhand
 ```
+
+To have `crontab -e`, `sudoedit` and other programs open Longhand, see
+[Shell startup file](#shell-startup-file).
 
 ---
 
@@ -903,10 +982,10 @@ Start with **`:Longhand doctor`**. Then:
 | No syntax colours after a switch or update | Parsers are rebuilt for the new Neovim on the next start; this needs a C compiler. `:Longhand sync` retries |
 | No language server for C/C++ | clangd needs `compile_commands.json` (below). On Linux arm64 Mason has no clangd; the IDE offers `apt-get install clangd` |
 | `rust-analyzer` is “found” but does nothing | rustup's proxy exists without the component: `rustup component add rust-analyzer` |
-| Copy over SSH does not reach your laptop | Your terminal must support OSC 52; in tmux set `set -g set-clipboard on`. Tabby drops copies longer than about 750 bytes; hold **Shift** and select with the mouse instead |
-| Colours look wrong in tmux (a grey background instead of dark blue) | tmux reduces colours to 256 unless told the terminal has more. Add `set -g default-terminal "tmux-256color"` and `set -as terminal-features ",*:RGB"` to `~/.tmux.conf`, then `tmux kill-server` and start tmux again. `:Longhand doctor` checks this |
-| In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | Add `set -g focus-events on` to `~/.tmux.conf`; `R` refreshes by hand |
-| Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click. The paste waits until the menu closes, then lands in the file. In Tabby, set Settings → Terminal → Mouse → Right click to **Off**: “Paste if no selection, else copy” pastes too, because text selected in Neovim is not the terminal's own selection |
+| Copy over SSH does not reach your laptop | The terminal must support OSC 52 ([Terminal](#terminal)) and tmux must let it through ([tmux](#tmux)). Tabby drops copies longer than about 750 bytes |
+| Colours look wrong in tmux (a grey background instead of dark blue) | tmux reduces colours to 256 unless told the terminal has more: the first two lines in [tmux](#tmux). `:Longhand doctor` checks this |
+| In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
+| Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
 
 ### `compile_commands.json` for C/C++
 

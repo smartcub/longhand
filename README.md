@@ -19,6 +19,7 @@ aside, not deleted, and uninstalling restores it.
 
 <p align="center">
   <a href="#install">Install</a> ·
+  <a href="#terminal-and-tmux">Terminal and tmux</a> ·
   <a href="#generations">Generations</a> ·
   <a href="#keys">Keys</a> ·
   <a href="#ai-agents">AI agents</a> ·
@@ -85,6 +86,24 @@ Longhand downloads from `github.com`, `raw.githubusercontent.com`,
 distribution's mirror. Where GitHub is unreliable, arrange access first;
 otherwise downloads fail (typically `curl: (35) … SSL_ERROR_SYSCALL`). Mirrors
 can be set in [Settings](#settings). Details: [Network access](docs/reference.md#network-access).
+
+## Terminal and tmux
+
+Use a Nerd Font in your terminal, and a terminal that supports OSC 52, so
+that copying over SSH reaches your computer; on Windows, Windows Terminal. In
+tmux, add these lines to `~/.tmux.conf`, then run `tmux kill-server` (it ends
+every tmux session) and start tmux again:
+
+```
+set -g default-terminal "tmux-256color"            # full colour; without these two lines
+set -as terminal-features ",*:RGB"                 #   tmux shows a grey background
+set -g set-clipboard on                            # copying over SSH reaches your computer
+set -g focus-events on                             # <leader>gd refreshes when you come back
+bind A split-window -hb -c "#{pane_current_path}"  # prefix A: a pane on the left, for an agent
+```
+
+Details: [Your terminal, tmux and shell](docs/reference.md#your-terminal-tmux-and-shell)
+(Tabby, `<C-Left>` / `<C-Right>`, `EDITOR`, what an agent's pane needs).
 
 ## Generations
 
@@ -241,8 +260,8 @@ Start with `:Longhand doctor`.
 | `:Longhand update` says "Unpinned changes" | `:Longhand pin` or `:Longhand rollback` first |
 | A language is "partly ready" | `:Longhand doctor` lists what is missing; then `:Longhand install <lang>` |
 | Python has no language server | `sudo apt install python3-venv`, then `:Longhand install python` |
-| Grey background in tmux | In `~/.tmux.conf`: `set -g default-terminal "tmux-256color"` and `set -as terminal-features ",*:RGB"`, then `tmux kill-server` |
-| Copy over SSH does not reach your laptop | Your terminal needs OSC 52; in tmux `set -g set-clipboard on` |
+| Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
+| Copy over SSH does not reach your laptop | Your terminal needs OSC 52, and tmux `set-clipboard` ([Terminal and tmux](#terminal-and-tmux)) |
 
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
 
