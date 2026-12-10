@@ -22,6 +22,7 @@ aside, not deleted, and uninstalling restores it.
   <a href="#terminal-and-tmux">Terminal and tmux</a> ·
   <a href="#generations">Generations</a> ·
   <a href="#keys">Keys</a> ·
+  <a href="#understanding-and-tidying-code">Understanding code</a> ·
   <a href="#ai-agents">AI agents</a> ·
   <a href="#languages">Languages</a> ·
   <a href="#settings">Settings</a> ·
@@ -129,32 +130,36 @@ update-unsafe checklist, moving to another machine), [Commands](docs/reference.m
 
 ## Keys
 
-`<leader>` is `,` by default (`leader` in [Settings](#settings)). Press
-`<leader>` and wait: which-key lists every key. Plugin windows list theirs with
-`g?`.
+`<leader>` is the space bar by default (`leader` in [Settings](#settings)).
+Press `<leader>` and wait: which-key lists every key. Plugin windows list
+theirs with `g?`.
 
-| Key | Action |
+Keys come in families, one meaning each, so there are fewer to remember.
+
+<!-- keys:summary -->
+| Family | Keys |
 |:--|:--|
-| `<C-p>`, `<leader>ff` / `fo` / `fb` / `rg` | Find files / recent / buffers / grep |
-| `<leader>e`, `-` | File tree (`.` there makes a folder the current directory), Oil (edit a directory as text; `` ` `` there makes it the current directory) |
-| `<C-h/j/k/l>` | Move between windows |
-| `<F2>` / `<F3>` | Previous / next buffer |
-| `<C-\>` | Floating terminal |
-| `<F6>` / `<F7>` | Run the file / the project |
-| `<F5>`, `<F9>`, `<F10>`–`<F12>` | Debug: start, breakpoint, step over / into / out |
-| `<leader>f`, `<leader>tf` | Format now, toggle format-on-save |
-| `<leader>o`, `<leader>u` | Outline, undo tree |
-| `]h` / `[h`, `<leader>hp` / `hr` / `hb` | Git change: next / previous, preview / undo / blame |
-| `mm`, `m<Space>` | Highlight this line (again: clear it), clear every highlighted line in the buffer |
-| `<leader>gd` / `gD` | Review uncommitted changes / a branch against its base |
-| `<leader>gl` / `gL` / `gg` | Commit history / of this file / graph with branch lines |
-| `<leader>as` / `at` / `aa` | AI agent: send, choose, terminal ([AI agents](#ai-agents)) |
-| `<leader>ql` / `qs` | Restore last session / this directory's |
-| `<leader><leader>ev`, `<leader><leader><Space>` | Edit `init.lua`, clear search highlight |
+| Files | `<C-p>` `<leader>ff` Find files · `<leader>fr` Recent files · `<leader>e` Explorer (neo-tree) · `-` Oil (parent directory) |
+| Search | `<leader>sg` Live grep · `<leader>sw` (also Visual) Search the word under the cursor · `<leader>/` Fuzzy search this buffer · `<leader>sd` Diagnostics · `<Esc>` Clear search highlight |
+| Buffers | `<leader>bb` Buffers · `<leader>bo` Close the other buffers |
+| Windows | `<C-h>` Window left · `<C-j>` Window down · `<C-k>` Window up · `<C-l>` Window right |
+| Terminals | `<C-\>` (also Insert, Terminal) Toggle floating terminal |
+| Understanding and tidying code | `grr` References · `gW` Find a symbol in the project · `<leader>cc` Who calls this · `<leader>cd` What this calls · `<leader>cp` Parent classes · `<leader>cs` Child classes (subclasses) · `<leader>ci` Files that include this one · `<leader>o` Outline (symbols) · `<leader>cf` Format buffer · `<leader>cw` Remove trailing whitespace |
+| Editing | `<leader>u` Undo tree |
+| Your highlighted lines | `mm` Highlight this line, or clear it · `m]` Next highlighted line · `m[` Previous highlighted line · `m/` List the highlighted lines · `m<Space>` Clear the highlighted lines in this buffer |
+| Lists | `<leader>xq` Quickfix list (toggle) · `<leader>xl` Location list (toggle) |
+| Toggles | `<leader>tf` Toggle format-on-save |
+| Git | `]c` Next git change · `[c` Previous git change · `<leader>hp` Preview this git change · `<leader>hr` Discard this git change (u restores it) · `<leader>hb` Who changed this line, in which commit · `<leader>gd` Review uncommitted changes (toggle) · `<leader>gD` Review a branch against its base (toggle) · `<leader>gl` Commit history of the repository (toggle) · `<leader>gL` Commit history of this file (toggle) · `<leader>gg` Commit graph (toggle) |
+| Running and debugging | `<C-F5>` `<leader>r` Run (project, else this file) · `<F5>` Debug: continue / start · `<S-F5>` `<leader>dt` Debug: stop · `<F9>` `<leader>db` Debug: toggle breakpoint · `<F10>` Debug: step over · `<F11>` Debug: step into · `<S-F11>` `<leader>do` Debug: step out |
+| AI agent | `<leader>as` Send this file to the agent · `<leader>as` (Visual) Send the selection to the agent · `<leader>at` Choose the agent (inside tmux: its pane) · `<leader>aa` Agent terminal (toggle) |
+| Sessions | `<leader>qs` Restore session (this directory) · `<leader>ql` Restore last session |
+| Configuration and help | `<leader>le` Edit init.lua · `<leader>lh` Help · `<leader>lk` Keys |
+<!-- /keys:summary -->
 
-With a language server: `<C-]>` definition, `gr` references, `gy` type,
-`gI` implementation, `K` docs, `]g` / `[g` diagnostics, `<leader>rn` rename,
-`<leader>ca` code action.
+With a language server, Neovim's own keys work too: `grn` rename, `gra` code
+action, `grx` run a code lens, `]d` / `[d` diagnostics, `<C-w>d` the
+diagnostic under the cursor, `K` documentation. In Insert mode and in Normal
+mode, the arrow keys move on to the next or previous line at the end of one.
 
 On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
 closes the menu and keeps what you typed.
@@ -163,14 +168,32 @@ The review, history and graph keys open a tab for the repository of the
 current file; the same key closes it. In the review and history tabs,
 `<C-h/j/k/l>` move between the file list and the two sides of the diff, and
 `<leader>e` returns to the list. In the diff, `]c` / `[c` jump to the next /
-previous difference (`]h` / `[h` work only in files on disk). Long lines do
-not wrap there, so the sides stay aligned; `zl` / `zh` scroll sideways. The
+previous difference. Long lines do not wrap there, so the sides stay aligned; `zl` / `zh` scroll sideways. The
 history shows the commit under the cursor: its parent on the left, the commit
 on the right, both from your local repository.
 
 Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and the
 plugins worth knowing, what the history compares, diffs without wrapping,
 the start screen, the clipboard).
+
+## Understanding and tidying code
+
+Keys by question, in C: what is this (`K`), where is it defined (`<C-]>`, back
+with `<C-o>`), who uses it (`grr`), who calls it and what it calls
+(`<leader>cc` / `cd`), its parent and child classes (`<leader>cp` / `cs`),
+which files include this header (`<leader>ci`), where in the project a
+function is (`gW`). Most of these come from the language server: for C and
+C++, clangd needs a `compile_commands.json`
+([how](docs/reference.md#compile_commandsjson-for-cc)). `K` shows the comment
+above a declaration as it is written; Doxygen style (`@brief`, `@param`,
+`@return`) is the usual one, and what `<leader>ng` writes. Tidying:
+`<leader>cf` formats, `<leader>cw` removes trailing whitespace.
+
+To change a name in many files: `<leader>sg` finds it, `alt-a` then `alt-q`
+sends every match to the quickfix list, and `:cdo s/old/new/gc | update`
+changes each one, asking first.
+
+Details: [Understanding and tidying code](docs/reference.md#understanding-and-tidying-code).
 
 ## AI agents
 
@@ -221,12 +244,13 @@ Mason.
 
 Saving formats only where the project has adopted the formatter (a
 `.clang-format`, a Prettier config, `[tool.ruff]`, …); Go and Rust always.
-`<leader>f` formats at any time. C/C++ needs `compile_commands.json`
-(CMake: `<F7>` creates it; Make: `bear -- make`). To add a language, add a row
+`<leader>cf` formats at any time. C/C++ needs `compile_commands.json`
+(CMake: `<C-F5>` creates it; Make: `bear -- make`). To add a language, add a row
 to `LANGS` in `init.lua`.
 
 Details: [Languages](docs/reference.md#languages) (what each needs, adding a language,
-formatting on save), [`compile_commands.json`](docs/reference.md#compile_commandsjson-for-cc).
+formatting on save), [`compile_commands.json`](docs/reference.md#compile_commandsjson-for-cc),
+[when the language server cannot find your code](docs/reference.md#when-the-language-server-cannot-find-your-code).
 
 ## Settings
 
@@ -235,13 +259,15 @@ change until `:Longhand pin`.
 
 | Setting | Default | Meaning |
 |:--|:--|:--|
-| `leader` | `","` | Leader key |
+| `leader` | `" "` | Leader key (the space bar) |
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
+| `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
+| `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
 Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
@@ -259,8 +285,11 @@ Start with `:Longhand doctor`.
 | `curl: (35) … github.com:443` | GitHub is not reachable ([Network](#network)) |
 | `:Longhand update` says "Unpinned changes" | `:Longhand pin` or `:Longhand rollback` first |
 | A language is "partly ready" | `:Longhand doctor` lists what is missing; then `:Longhand install <lang>` |
+| C/C++: `'x.h' file not found`, `Unknown type name` | clangd needs `compile_commands.json`: CMake `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, then `:lsp restart` ([details](docs/reference.md#compile_commandsjson-for-cc)) |
+| `Cannot find module …`, `Import … could not be resolved` | Install the project's dependencies (`npm install`; a `.venv` for Python) ([details](docs/reference.md#when-the-language-server-cannot-find-your-code)) |
 | Python has no language server | `sudo apt install python3-venv`, then `:Longhand install python` |
 | Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
+| `E325: ATTENTION` when opening a file | Unsaved changes in its swap file: `R` recovers them, `D` drops them ([details](docs/reference.md#e325-attention-when-opening-a-file)) |
 | Copy over SSH does not reach your laptop | Your terminal needs OSC 52, and tmux `set-clipboard` ([Terminal and tmux](#terminal-and-tmux)) |
 
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
