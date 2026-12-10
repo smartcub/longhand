@@ -38,11 +38,11 @@
 --     4. Sandbox ............. private caches and PATH for this Neovim
 --     5. Editor options ...... display, editing, indentation, clipboard
 --     6. Habits .............. cursor cross, column guides, indentation, ...
---     7. Global keymaps ...... window moves, buffers, search, insert wraps
+--     7. Global keymaps ...... window moves, buffers, lists, whitespace
 --     8. Language registry ... ONE table that describes every language
 --     9. Provisioning ........ on-demand installers (Mason, runtimes, parsers)
 --    10. LSP ................. native vim.lsp, keymaps on attach
---    11. Run & debug ......... <F6>/<F7> runners, DAP on demand
+--    11. Run & debug ......... <C-F5> runner, DAP on demand
 --    12. Plugins ............. lazy.nvim specs
 --    13. Dashboard ........... the hexagram start screen
 --    14. Commands ............ :Longhand doctor, :Longhand update, :Longhand pin, :Longhand add, ...
@@ -195,9 +195,10 @@ local LOCK = {
 -- ============================================================================
 -- The only table you should need to edit. Everything below reads from it.
 local SETTINGS = {
-  leader          = ",",     -- <leader> in every mapping below
+  leader          = " ",     -- <leader> in every mapping below (a space)
   format_on_save  = true,    -- toggle at runtime with <leader>tf
   snippet_tab     = true,    -- <Tab> in a snippet jumps to the next field; false: it picks from the menu first
+  swapfile        = true,    -- swap files (unsaved changes survive a crash); false: none at all
   debug           = true,    -- DAP support; adapters still download on first <F5>
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -206,6 +207,7 @@ local SETTINGS = {
   agent_send      = "location", -- "location": file and lines; "code": the code itself too
   agent_cmd       = "",        -- the agent <leader>aa runs outside tmux; "" = choose from a menu
   agents          = {},        -- more agents for that menu: { { "Qwen Code", "qwen" }, … }
+  keys            = {},        -- your keys: { ["search.grep"] = "<leader>rg" }; false: no key (ids in KEYS below)
 
   -- Download sources. Point these at mirrors when GitHub or nodejs.org are
   -- slow or unreachable.
@@ -216,6 +218,273 @@ local SETTINGS = {
   node_dist       = "https://nodejs.org/dist",
   adoptium_api    = "https://api.adoptium.net",
 }
+
+-- ============================================================================
+-- 1a. Keys — every key Longhand sets, as data
+-- ============================================================================
+-- One row per action: { id, modes, keys, description, … }. The code below
+-- binds each action by its id; the manual's key tables are generated from
+-- this block (between the two markers: keep them), so the two cannot drift
+-- apart. To change a key, set SETTINGS.keys rather than editing a row here:
+-- your choice then survives :Longhand update unchanged.
+--   modes   "n" Normal, "x" Visual, "i" Insert, "t" Terminal; or a list
+--   keys    one key or a list; "<leader>" is SETTINGS.leader
+--   family  the group it is listed under in the manual (families, below)
+--   scope   where the key exists: "global" (default); "lsp", "clangd", "git",
+--           "agent", "start": only in those buffers; "complete": a key of
+--           the completion menu; "plugin": a key a plugin sets from its options
+--   when    the setting that must be on for the key to exist
+--   readme  listed in README's summary as well
+--   doc     the manual's description, when it says more than the short one
+-- @@KEYS BEGIN
+local KEYS = {
+  families = {
+    { "files",      "Files" },
+    { "search",     "Search" },
+    { "buffers",    "Buffers" },
+    { "windows",    "Windows" },
+    { "terminals",  "Terminals" },
+    { "code",       "Understanding and tidying code" },
+    { "editing",    "Editing" },
+    { "bookmarks",  "Your highlighted lines" },
+    { "lists",      "Lists" },
+    { "toggles",    "Toggles" },
+    { "completion", "Completion" },
+    { "git",        "Git" },
+    { "run",        "Running and debugging" },
+    { "agent",      "AI agent" },
+    { "session",    "Sessions" },
+    { "config",     "Configuration and help" },
+    { "start",      "Start screen menu" },
+  },
+  -- The key families: what the keys under a prefix are for. which-key shows
+  -- the name when you press the prefix and wait; the manual shows doc.
+  -- which_key = false: a family of the manual only, not a leader prefix.
+  prefixes = {
+    { "<leader>a", "AI agent", { "n", "x" }, doc = "the AI agent" },
+    { "<leader>b", "buffers", doc = "buffers" },
+    { "<leader>c", "code", { "n", "x" },
+      doc = "code: who calls what, parent classes and subclasses, includes, source / header, formatting, trailing whitespace ([Understanding and tidying code](#understanding-and-tidying-code))" },
+    { "<leader>d", "debug", doc = "debugging" },
+    { "<leader>f", "file", doc = "files: find, recent" },
+    { "<leader>g", "git review", doc = "git: review and history" },
+    { "<leader>h", "git changes", doc = "git: the changes in this file" },
+    { "<leader>l", "config/help", doc = "the configuration, and help: init.lua, help, keys, commands" },
+    { "<leader>n", "neogen docs", doc = "doc comments (neogen)" },
+    { "<leader>q", "session", doc = "sessions" },
+    { "<leader>s", "search", { "n", "x" }, doc = "search the project: text, the word under the cursor, diagnostics" },
+    { "<leader>t", "toggle", doc = "switching things on and off" },
+    { "<leader>x", "lists", doc = "lists: quickfix and location list" },
+    { "m", "highlighted lines", doc = "your highlighted lines", which_key = false },
+    { "gr", "LSP", doc = "the language server: references, definitions, rename … (Neovim's own family)", which_key = false },
+    { "] / [", "next / previous", doc = "next / previous: change, diagnostic, buffer, list item", which_key = false },
+    { "<F5>–<F11>", "function keys", doc = "running and debugging", which_key = false },
+  },
+  actions = {
+    -- Files
+    { "file.find", "n", { "<C-p>", "<leader>ff" }, "Find files", family = "files", readme = true, scope = "plugin" },
+    { "file.recent", "n", "<leader>fr", "Recent files", family = "files", readme = true, scope = "plugin" },
+    { "file.tree", "n", "<leader>e", "Explorer (neo-tree)", family = "files", readme = true, scope = "plugin",
+      doc = "File tree (neo-tree; closes itself when a file is opened; `.` there makes a folder the current directory)" },
+    { "file.oil", "n", "-", "Oil (parent directory)", family = "files", readme = true, scope = "plugin",
+      doc = "Oil: edit the parent directory as a buffer (`` ` `` there makes it the current directory)" },
+    -- Search
+    { "search.grep", "n", "<leader>sg", "Live grep", family = "search", readme = true, scope = "plugin",
+      doc = "Search the text of every file under the current directory, as you type" },
+    { "search.word", { "n", "x" }, "<leader>sw", "Search the word under the cursor", family = "search", readme = true,
+      scope = "plugin", doc = "Search the files for the word under the cursor (Visual mode: the selected text)" },
+    { "search.in_buffer", "n", "<leader>/", "Fuzzy search this buffer", family = "search", readme = true,
+      scope = "plugin", doc = "Fuzzy search the lines of this buffer" },
+    { "search.open_files", "n", "<leader>s/", "Fuzzy search the open files", family = "search", scope = "plugin",
+      doc = "Fuzzy search the lines of every open buffer, unsaved changes included" },
+    { "search.diagnostics", "n", "<leader>sd", "Diagnostics", family = "search", readme = true, scope = "plugin",
+      doc = "The diagnostics (errors, warnings) of every open buffer" },
+    { "search.resume", "n", "<leader>sr", "Resume the last search", family = "search", scope = "plugin" },
+    { "search.clear", "n", "<Esc>", "Clear search highlight", family = "search", readme = true },
+    -- Buffers
+    { "buffer.list", "n", "<leader>bb", "Buffers", family = "buffers", readme = true, scope = "plugin",
+      doc = "The open buffers" },
+    { "buffer.close_others", "n", "<leader>bo", "Close the other buffers", family = "buffers", readme = true,
+      doc = "Close the other buffers, except those with unsaved changes, those on screen, and terminals" },
+    -- Windows
+    { "window.left", "n", "<C-h>", "Window left", family = "windows", readme = true },
+    { "window.down", "n", "<C-j>", "Window down", family = "windows", readme = true },
+    { "window.up", "n", "<C-k>", "Window up", family = "windows", readme = true },
+    { "window.right", "n", "<C-l>", "Window right", family = "windows", readme = true },
+    { "window.left_alt", "n", "<C-Left>", "Window left (alternative)", family = "windows",
+      doc = "Window left, for terminals that eat `<C-h>` ([Terminal](#terminal))" },
+    { "window.right_alt", "n", "<C-Right>", "Window right (alternative)", family = "windows",
+      doc = "Window right, for terminals that eat `<C-l>` ([Terminal](#terminal))" },
+    -- Terminals
+    { "terminal.toggle", { "n", "i", "t" }, "<C-\\>", "Toggle floating terminal", family = "terminals", readme = true,
+      scope = "plugin" },
+    { "terminal.normal", "t", "<Esc>", "Terminal normal mode", family = "terminals",
+      doc = "Leave Terminal mode (inside the fuzzy finder, `<Esc>` closes it instead)" },
+    -- Understanding and tidying code
+    { "code.references", "n", "grr", "References", family = "code", readme = true, scope = "lsp",
+      doc = "References: a list when there are several, a jump when there is one" },
+    { "code.definitions", "n", "grd", "Definition", family = "code", scope = "lsp",
+      doc = "Definition: a list when there are several (`<C-]>` jumps to the first)" },
+    { "code.declaration", "n", "grD", "Declaration", family = "code", scope = "lsp" },
+    { "code.implementation", "n", "gri", "Implementation", family = "code", scope = "lsp",
+      doc = "Implementation; where the language server has none, the definition" },
+    { "code.type", "n", "grt", "Type definition", family = "code", scope = "lsp",
+      doc = "Type definition; where the language server has none, the definition" },
+    { "code.document_symbols", "n", "gO", "Symbols of this file", family = "code", scope = "lsp" },
+    { "code.symbol", "n", "gW", "Find a symbol in the project", family = "code", readme = true,
+      doc = "Find a function, type or variable in the project by name (language server)" },
+    { "code.callers", "n", "<leader>cc", "Who calls this", family = "code", readme = true,
+      doc = "Who calls this function (language server)" },
+    { "code.callees", "n", "<leader>cd", "What this calls", family = "code", readme = true,
+      doc = "What this function calls (language server)" },
+    { "code.parents", "n", "<leader>cp", "Parent classes", family = "code", readme = true,
+      doc = "Parent classes (language server)" },
+    { "code.children", "n", "<leader>cs", "Child classes (subclasses)", family = "code", readme = true,
+      doc = "Child classes, or subclasses (language server)" },
+    { "code.includers", "n", "<leader>ci", "Files that include this one", family = "code", readme = true,
+      doc = "Files that `#include` this one (searches the current directory)" },
+    { "code.source_header", "n", "<leader>ch", "Switch source/header (clangd)", family = "code", scope = "clangd" },
+    { "code.outline", "n", "<leader>o", "Outline (symbols)", family = "code", readme = true, scope = "plugin",
+      doc = "Outline: the symbols of this file in a side bar that follows the cursor (again: close)" },
+    { "code.format", "n", "<leader>cf", "Format buffer", family = "code", readme = true, scope = "plugin" },
+    { "code.trim", "n", "<leader>cw", "Remove trailing whitespace", family = "code", readme = true,
+      doc = "Remove trailing whitespace in the buffer (`u` brings it back)" },
+    { "code.trim_selection", "x", "<leader>cw", "Remove trailing whitespace", family = "code",
+      doc = "Remove trailing whitespace in the selected lines" },
+    -- Editing
+    { "edit.undo_tree", "n", "<leader>u", "Undo tree", family = "editing", readme = true,
+      doc = "Undo tree (built into Neovim 0.12)" },
+    { "edit.doc_comment", "n", "<leader>ng", "Neogen: document symbol", family = "editing", scope = "plugin",
+      doc = "Generate a doc comment for the symbol under the cursor (neogen)" },
+    { "edit.file_header", "n", "<leader>nf", "Neogen: file header", family = "editing", scope = "plugin",
+      doc = "Generate a file header comment (neogen)" },
+    -- Your highlighted lines
+    { "bookmark.toggle", "n", "mm", "Highlight this line, or clear it", family = "bookmarks", readme = true,
+      doc = "Highlight this line; on a highlighted line, clear it. A highlight moves with its line as you edit and lasts until Neovim exits. Mark `m` gives way to it; `ma`, `mb` and the other marks are unchanged" },
+    { "bookmark.next", "n", "m]", "Next highlighted line", family = "bookmarks", readme = true,
+      doc = "Next highlighted line (past the last, back to the first)" },
+    { "bookmark.prev", "n", "m[", "Previous highlighted line", family = "bookmarks", readme = true },
+    { "bookmark.list", "n", "m/", "List the highlighted lines", family = "bookmarks", readme = true,
+      doc = "List the highlighted lines in the location list" },
+    { "bookmark.clear", "n", "m<Space>", "Clear the highlighted lines in this buffer", family = "bookmarks",
+      readme = true },
+    -- Lists
+    { "list.quickfix", "n", "<leader>xq", "Quickfix list (toggle)", family = "lists", readme = true,
+      doc = "Open or close the quickfix list: one for the whole editor (grep results, compiler errors)" },
+    { "list.location", "n", "<leader>xl", "Location list (toggle)", family = "lists", readme = true,
+      doc = "Open or close the location list: one per window, for this file (`m/` fills one)" },
+    -- Toggles
+    { "toggle.format_on_save", "n", "<leader>tf", "Toggle format-on-save", family = "toggles", readme = true,
+      scope = "plugin" },
+    { "toggle.column_guides", "n", "<leader>tc", "Toggle column guides (80/100/120)", family = "toggles" },
+    { "toggle.indent_guides", "n", "<leader>ti", "Toggle indent guides", family = "toggles", scope = "plugin" },
+    { "toggle.cursor_cross", "n", "<leader>tx", "Toggle cursor cross (line/column)", family = "toggles" },
+    -- Completion
+    { "complete.accept", "i", "<CR>", "Accept", family = "completion", scope = "complete",
+      doc = "Accept the selected completion item; with none selected, a plain newline" },
+    { "complete.next", "i", "<Tab>", "Next", family = "completion", scope = "complete",
+      doc = "In a snippet: next field, even with the menu open ([`snippet_tab`](#settings)); otherwise: next item" },
+    { "complete.prev", "i", "<S-Tab>", "Previous", family = "completion", scope = "complete",
+      doc = "In a snippet: previous field; otherwise: previous item" },
+    { "complete.down", "i", "<Down>", "Next item", family = "completion", scope = "complete",
+      doc = "Next item while the menu is open" },
+    { "complete.up", "i", "<Up>", "Previous item", family = "completion", scope = "complete",
+      doc = "Previous item while the menu is open" },
+    { "complete.show", "i", "<C-Space>", "Show", family = "completion", scope = "complete",
+      doc = "Open completion / toggle its documentation" },
+    { "complete.cancel", "i", "<C-e>", "Cancel", family = "completion", scope = "complete",
+      doc = "Close the completion menu" },
+    { "complete.doc_up", "i", "<C-b>", "Documentation up", family = "completion", scope = "complete",
+      doc = "Scroll the item's documentation up" },
+    { "complete.doc_down", "i", "<C-f>", "Documentation down", family = "completion", scope = "complete",
+      doc = "Scroll the item's documentation down" },
+    { "complete.signature", "i", "<C-s>", "Signature", family = "completion", scope = "complete",
+      doc = "Show or hide the parameters of the function being called (it also opens by itself after `(`)" },
+    -- Git
+    { "git.next_change", "n", "]c", "Next git change", family = "git", readme = true, scope = "git",
+      doc = "Next git change (in a diff window: the next difference, as in Neovim)" },
+    { "git.prev_change", "n", "[c", "Previous git change", family = "git", readme = true, scope = "git",
+      doc = "Previous git change (in a diff window: the previous difference)" },
+    { "git.preview", "n", "<leader>hp", "Preview this git change", family = "git", readme = true, scope = "git",
+      doc = "Preview this git change (old and new lines)" },
+    { "git.discard_change", "n", "<leader>hr", "Discard this git change (u restores it)", family = "git",
+      readme = true, scope = "git", doc = "Discard this git change: back to the last commit (`u` restores it)" },
+    { "git.blame", "n", "<leader>hb", "Who changed this line, in which commit", family = "git", readme = true,
+      scope = "git" },
+    { "git.base", "n", "<leader>hB", "Git changes: since last commit / since last push", family = "git", scope = "git",
+      doc = "Mark changes since the last push instead of the last commit (again: back)" },
+    { "git.review", "n", "<leader>gd", "Review uncommitted changes (toggle)", family = "git", readme = true,
+      scope = "plugin", doc = "Review uncommitted changes: every changed file in one tab (again: close)" },
+    { "git.review_branch", "n", "<leader>gD", "Review a branch against its base (toggle)", family = "git",
+      readme = true, scope = "plugin", doc = "Review a branch against its base (asks, e.g. `main...HEAD`; again: close)" },
+    { "git.history", "n", "<leader>gl", "Commit history of the repository (toggle)", family = "git", readme = true,
+      scope = "plugin", doc = "Commit history: commits listed below, the chosen one's diffs above (again: close)" },
+    { "git.file_history", "n", "<leader>gL", "Commit history of this file (toggle)", family = "git", readme = true,
+      scope = "plugin" },
+    { "git.graph", "n", "<leader>gg", "Commit graph (toggle)", family = "git", readme = true, scope = "plugin",
+      doc = "Commit graph with its branch lines (again: close)" },
+    -- Running and debugging. A function key with Ctrl or Shift reaches Neovim
+    -- as <C-F5> in some terminals and as <F29> in others (<S-F5>: <F17>,
+    -- <S-F11>: <F23>), so both are set; the <leader> key is for terminals
+    -- that send neither.
+    { "run.start", "n", { "<C-F5>", "<F29>", "<leader>r" }, "Run (project, else this file)", family = "run",
+      readme = true,
+      doc = "Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file" },
+    { "debug.continue", "n", "<F5>", "Debug: continue / start", family = "run", readme = true, scope = "plugin",
+      when = "debug", doc = "Debug: start or continue (fetches the adapter on first use)" },
+    { "debug.stop", "n", { "<S-F5>", "<F17>", "<leader>dt" }, "Debug: stop", family = "run", readme = true,
+      scope = "plugin", when = "debug" },
+    { "debug.breakpoint", "n", { "<F9>", "<leader>db" }, "Debug: toggle breakpoint", family = "run", readme = true,
+      scope = "plugin", when = "debug" },
+    { "debug.condition", "n", "<leader>dB", "Debug: conditional breakpoint", family = "run", scope = "plugin",
+      when = "debug" },
+    { "debug.step_over", "n", "<F10>", "Debug: step over", family = "run", readme = true, scope = "plugin",
+      when = "debug" },
+    { "debug.step_into", "n", "<F11>", "Debug: step into", family = "run", readme = true, scope = "plugin",
+      when = "debug" },
+    { "debug.step_out", "n", { "<S-F11>", "<F23>", "<leader>do" }, "Debug: step out", family = "run", readme = true,
+      scope = "plugin", when = "debug" },
+    { "debug.repl", "n", "<leader>dr", "Debug: REPL", family = "run", scope = "plugin", when = "debug" },
+    { "debug.ui", "n", "<leader>du", "Debug: UI toggle", family = "run", scope = "plugin", when = "debug" },
+    -- AI agent
+    { "agent.send", "n", "<leader>as", "Send this file to the agent", family = "agent", readme = true, when = "agent" },
+    { "agent.send_selection", "x", "<leader>as", "Send the selection to the agent", family = "agent", readme = true,
+      when = "agent" },
+    { "agent.choose", "n", "<leader>at", "Choose the agent (inside tmux: its pane)", family = "agent", readme = true,
+      when = "agent", doc = "Choose the agent: in tmux its pane, otherwise which agent `<leader>aa` runs" },
+    { "agent.terminal", "n", "<leader>aa", "Agent terminal (toggle)", family = "agent", readme = true, when = "agent",
+      doc = "Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents))" },
+    { "agent.esc", "t", "<Esc>", "Esc to the agent", family = "agent", scope = "agent", when = "agent",
+      doc = "In the agent terminal: `<Esc>` goes to the agent" },
+    { "agent.leave", "t", "<C-q>", "Leave Terminal mode", family = "agent", scope = "agent", when = "agent",
+      doc = "In the agent terminal: leave Terminal mode" },
+    -- Sessions
+    { "session.restore", "n", "<leader>qs", "Restore session (this directory)", family = "session", readme = true,
+      scope = "plugin" },
+    { "session.last", "n", "<leader>ql", "Restore last session", family = "session", readme = true, scope = "plugin" },
+    -- Configuration
+    { "config.edit", "n", "<leader>le", "Edit init.lua", family = "config", readme = true },
+    { "config.help", "n", "<leader>lh", "Help", family = "config", readme = true, scope = "plugin",
+      doc = "Search Neovim's and the plugins' help" },
+    { "config.keymaps", "n", "<leader>lk", "Keys", family = "config", readme = true, scope = "plugin",
+      doc = "Every key that is set, with what it does" },
+    { "config.commands", "n", "<leader>lc", "Commands", family = "config", scope = "plugin",
+      doc = "Every command, to run one" },
+    { "config.pickers", "n", "<leader>ls", "Choose a search", family = "config", scope = "plugin",
+      doc = "Every kind of search fzf-lua has" },
+    -- Start screen (nvim without a file)
+    { "start.files", "n", "f", "Find file", family = "start", scope = "start" },
+    { "start.recent", "n", "r", "Recent files", family = "start", scope = "start" },
+    { "start.grep", "n", "g", "Grep text", family = "start", scope = "start" },
+    { "start.session", "n", "s", "Restore session", family = "start", scope = "start" },
+    { "start.explorer", "n", "e", "File explorer", family = "start", scope = "start" },
+    { "start.config", "n", "c", "Edit config", family = "start", scope = "start" },
+    { "start.doctor", "n", "d", "Doctor", family = "start", scope = "start" },
+    { "start.plugins", "n", "u", "Plugins", family = "start", scope = "start" },
+    { "start.quit", "n", "q", "Quit", family = "start", scope = "start" },
+  },
+}
+-- @@KEYS END
 
 -- ============================================================================
 -- 2. Platform
@@ -238,9 +507,6 @@ local HEADLESS = SCRIPT or #vim.api.nvim_list_uis() == 0
 local HOME = vim.fs.normalize(uv.os_homedir() or "")
 
 local function exe(name) return vim.fn.executable(name) == 1 end
--- Keys as the user types them, for messages: lead("aa") is ",aa" with the
--- default leader ("<Space>aa" with a space).
-local function lead(keys) return vim.fn.keytrans(SETTINGS.leader) .. keys end
 
 -- The curl command line for every download, followed by its own arguments.
 -- It gives up instead of waiting forever on a dead network: 10 s to
@@ -2005,6 +2271,18 @@ o.smartcase      = true
 o.scrolloff      = 7
 o.undofile       = true    -- undo history survives restarts (kept under stdpath("state"))
 o.confirm        = true    -- ask instead of failing on :q with unsaved changes
+-- The arrow keys cross line ends: <Left> at the start of a line goes to the
+-- end of the one above, in Normal mode (< >) and Insert mode ([ ]) alike;
+-- h and l stay within the line. Backspace already does it (b, the default).
+o.whichwrap:append("<,>,[,]")
+
+-- Swap files stay, as Neovim has them: they warn when a file is open in two
+-- Nvims, and keep unsaved changes after a crash. Neovim already deletes, without
+-- a word, a swap file whose Nvim has exited on this host and which holds no
+-- unsaved change, and opens the file of a running Nvim with only a W325 note;
+-- so E325 is left for swap files with something in them. swapfile = false
+-- turns swap files off altogether.
+if not SETTINGS.swapfile then o.swapfile = false end
 
 -- Cursor shape follows the mode: block / beam / underline (terminal permitting).
 o.guicursor = "n-v-c:block,i-ci-ve:ver25,r-cr:hor20,o:hor50"
@@ -2076,11 +2354,116 @@ do
 end
 
 -- ============================================================================
+-- 5a. Keys — binding the actions of section 1a
+-- ============================================================================
+-- Every key below is set through bind(id, …), lazy_keys(…) or blink_keys(…),
+-- which look its keys up by action id: KEYS gives the defaults, and
+-- SETTINGS.keys replaces them. Nothing else sets a key of Longhand's own.
+local ACTION = {}   -- action id -> its row in KEYS.actions
+for _, a in ipairs(KEYS.actions) do ACTION[a[1]] = a end
+
+local function as_list(v) return type(v) == "table" and v or { v } end
+
+-- A value of SETTINGS.keys that names keys: false, a key, or a list of keys.
+local function valid_keys(v)
+  if v == false or type(v) == "string" then return true end
+  if type(v) ~= "table" then return false end
+  for _, k in ipairs(v) do if type(k) ~= "string" then return false end end
+  return true
+end
+
+-- An action's keys after SETTINGS.keys: not named there keeps the row's;
+-- false leaves it without a key; a key or a list of keys replaces them. A
+-- value that is none of these keeps the row's (and is reported below).
+local function keys_of(id)
+  local a = assert(ACTION[id], "no key action " .. id)
+  local mine = SETTINGS.keys[id]
+  if mine == nil or not valid_keys(mine) then return as_list(a[3]) end
+  if mine == false then return {} end
+  return as_list(mine)
+end
+
+-- A key as the user types it, for messages: "<leader>aa" is "<Space>aa".
+local function typed(key)
+  return (key:gsub("<[Ll][Ee][Aa][Dd][Ee][Rr]>", function() return vim.fn.keytrans(SETTINGS.leader) end))
+end
+-- An action's first key, typed: keytext("agent.terminal") is "<Space>aa".
+local function keytext(id)
+  local k = keys_of(id)[1]
+  return k and typed(k) or ("(no key for " .. id .. " in SETTINGS.keys)")
+end
+
+-- Map an action's keys to rhs. opts as for vim.keymap.set; the description
+-- comes from the action unless opts gives one.
+local function bind(id, rhs, opts)
+  local a = assert(ACTION[id], "no key action " .. id)
+  opts = vim.tbl_extend("force", { desc = a[4] }, opts or {})
+  for _, k in ipairs(keys_of(id)) do vim.keymap.set(a[2], k, rhs, opts) end
+end
+
+-- The `keys` of a lazy.nvim plugin spec: { { id, rhs }, … }. lazy.nvim
+-- loads the plugin the first time one of them is pressed.
+local function lazy_keys(list)
+  local out = {}
+  for _, item in ipairs(list) do
+    local a = assert(ACTION[item[1]], "no key action " .. item[1])
+    for _, k in ipairs(keys_of(item[1])) do out[#out + 1] = { k, item[2], mode = a[2], desc = a[4] } end
+  end
+  return out
+end
+
+-- blink.cmp's keymap: { [id] = { blink actions } } becomes { [key] = … }.
+local function blink_keys(list)
+  local out = { preset = "none" }
+  for id, actions in pairs(list) do
+    for _, k in ipairs(keys_of(id)) do out[k] = actions end
+  end
+  return out
+end
+
+-- SETTINGS.keys is checked once, at startup: an id KEYS does not have, a
+-- value that is not a key, or two actions on one key in the same mode and
+-- place, where only one of them can work. :Longhand doctor repeats it.
+local KEY_PROBLEMS = {}
+do
+  for id, v in pairs(SETTINGS.keys) do
+    if not ACTION[id] then
+      KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys: no action %q (the ids are in KEYS, section 1a)"):format(id)
+    elseif not valid_keys(v) then
+      KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys[%q]: a key, a list of keys, or false"):format(id)
+    end
+  end
+  local seen = {}
+  for _, a in ipairs(KEYS.actions) do
+    -- Keys of the completion menu and of plugin options act everywhere, as
+    -- global ones do; clangd's keys sit in the same buffers as the LSP ones.
+    local place = a.scope or "global"
+    if place == "complete" or place == "plugin" then place = "global" end
+    if place == "clangd" then place = "lsp" end
+    if not a.when or SETTINGS[a.when] then
+      for _, k in ipairs(keys_of(a[1])) do
+        local norm = vim.fn.keytrans(vim.keycode(typed(k)))
+        for _, m in ipairs(as_list(a[2])) do
+          local slot = m .. " " .. place .. " " .. norm
+          if seen[slot] then
+            KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("%s (mode %s) is the key of both %s and %s: only one can work; change one in SETTINGS.keys")
+              :format(typed(k), m, seen[slot], a[1])
+          else
+            seen[slot] = a[1]
+          end
+        end
+      end
+    end
+  end
+  for _, p in ipairs(KEY_PROBLEMS) do notify(p, vim.log.levels.WARN) end
+end
+
+-- ============================================================================
 -- 6. Habits
 -- ============================================================================
 
 -- Cursor cross: cursorline + cursorcolumn in the active window only,
--- toggled with <leader>fc. Colours come from the colorscheme; if it forgets
+-- toggled with <leader>tx. Colours come from the colorscheme; if it forgets
 -- CursorColumn, we borrow CursorLine's.
 vim.g.cursor_cross = true
 local NO_CROSS = { longhand = true, ["neo-tree"] = true, fzf = true, toggleterm = true, lazy = true, mason = true }
@@ -2116,10 +2499,10 @@ vim.api.nvim_create_autocmd("WinLeave", {
   callback = function() cross_apply(vim.api.nvim_get_current_win(), false) end,
 })
 -- A Normal-mode ("n") mapping whose right-hand side is a Lua function.
-vim.keymap.set("n", "<leader>fc", function()
+bind("toggle.cursor_cross", function()
   vim.g.cursor_cross = not vim.g.cursor_cross
   cross_apply(vim.api.nvim_get_current_win(), vim.g.cursor_cross)
-end, { desc = "Toggle cursor cross (line/column)" })
+end)
 
 -- Column guides at 80/100/120: gentle fences against runaway lines.
 local function guides(on)
@@ -2132,7 +2515,7 @@ local function guides_toggle() guides(not vim.g.column_guides) end
 vim.api.nvim_create_user_command("ColumnGuidesToggle", guides_toggle, {})
 vim.api.nvim_create_user_command("ColumnGuidesOn", function() guides(true) end, {})
 vim.api.nvim_create_user_command("ColumnGuidesOff", function() guides(false) end, {})
-vim.keymap.set("n", "<leader>cg", guides_toggle, { desc = "Toggle column guides (80/100/120)" })
+bind("toggle.column_guides", guides_toggle)
 
 -- Return to the last cursor position when a file is reopened. Scheduled so
 -- that the filetype is already known when we check the exclusions. Whatever
@@ -2167,6 +2550,17 @@ vim.api.nvim_create_autocmd("TextYankPost", {
   callback = function() vim.hl.on_yank({ timeout = 150 }) end,
 })
 
+-- The parameter being typed, in the signature window that opens after "(":
+-- bold and underlined, in its own syntax colour. blink links it to Search,
+-- whose background that window does not show; what is left is dark text on
+-- a dark background. Set before blink sets its default (blink does not
+-- override a colour already set), and again for every colour scheme.
+local function signature_colour()
+  vim.api.nvim_set_hl(0, "BlinkCmpSignatureHelpActiveParameter", { bold = true, underline = true })
+end
+signature_colour()
+vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = signature_colour })
+
 -- Highlighted lines, for this session: in Normal mode, mm highlights the line
 -- under the cursor, or clears it if it is highlighted; m<Space> clears every
 -- highlighted line in the buffer. A count is ignored. Each is an extmark, so
@@ -2181,7 +2575,7 @@ local function line_marks_colour()
 end
 line_marks_colour()
 vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
-vim.keymap.set("n", "mm", function()
+bind("bookmark.toggle", function()
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   local cleared = false
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, { row, 0 }, { row, -1 }, { details = true })) do
@@ -2194,10 +2588,51 @@ vim.keymap.set("n", "mm", function()
       line_hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
     })
   end
-end, { desc = "Highlight this line, or clear it" })
-vim.keymap.set("n", "m<Space>", function()
+end)
+bind("bookmark.clear", function()
   vim.api.nvim_buf_clear_namespace(0, line_marks, 0, -1)
-end, { desc = "Clear the highlighted lines in this buffer" })
+end)
+
+-- The highlighted lines' numbers (1-based, in order), leaving out hidden ones.
+local function marked_lines()
+  local rows = {}
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, 0, -1, { details = true })) do
+    if not m[4].invalid then rows[#rows + 1] = m[2] + 1 end
+  end
+  return rows
+end
+
+-- m] / m[: the next / previous highlighted line; past the last it goes round
+-- to the first, as search does.
+local function to_marked(forward)
+  local rows = marked_lines()
+  if #rows == 0 then return notify("No highlighted lines in this buffer.") end
+  local here, target = vim.fn.line("."), nil
+  for i = forward and 1 or #rows, forward and #rows or 1, forward and 1 or -1 do
+    if (forward and rows[i] > here) or (not forward and rows[i] < here) then target = rows[i]; break end
+  end
+  if not target then
+    target = rows[forward and 1 or #rows]
+    notify(forward and "Wrapped to the first highlighted line." or "Wrapped to the last highlighted line.")
+  end
+  vim.cmd("normal! m'")   -- so <C-o> comes back
+  vim.api.nvim_win_set_cursor(0, { target, 0 })
+  vim.cmd("normal! ^")
+end
+bind("bookmark.next", function() to_marked(true) end)
+bind("bookmark.prev", function() to_marked(false) end)
+
+-- m/: the highlighted lines in the location list (<leader>xl closes it).
+bind("bookmark.list", function()
+  local rows = marked_lines()
+  if #rows == 0 then return notify("No highlighted lines in this buffer.") end
+  local buf, items = vim.api.nvim_get_current_buf(), {}
+  for _, row in ipairs(rows) do
+    items[#items + 1] = { bufnr = buf, lnum = row, text = vim.fn.getline(row) }
+  end
+  vim.fn.setloclist(0, {}, " ", { title = "Highlighted lines", items = items })
+  vim.cmd.lopen()
+end)
 
 -- Files another program changes (an AI agent, git, a formatter) show at once.
 -- :checktime compares each loaded file's time on disk with the buffer's; it
@@ -2282,69 +2717,103 @@ end
 -- ============================================================================
 -- 7. Global keymaps
 -- ============================================================================
--- map(mode, lhs, rhs, opts) — the primer at the top explains the arguments.
+-- bind(id, rhs, opts) maps the keys of an action of KEYS (sections 1a, 5a);
+-- map, vim.keymap.set itself, is left for the keys of Longhand's own windows
+-- (a report's q, the start screen's menu letters, which come from KEYS too).
 local map = vim.keymap.set
 
 -- Window navigation, with arrow fallbacks for terminals that mangle <C-h> or
 -- swallow <C-l>. <BS> is deliberately left alone: in Normal mode it keeps
 -- Vim's own meaning, one character back without touching the text.
-map("n", "<C-h>", "<C-w>h", { desc = "Window left" })
-map("n", "<C-j>", "<C-w>j", { desc = "Window down" })
-map("n", "<C-k>", "<C-w>k", { desc = "Window up" })
-map("n", "<C-l>", "<C-w>l", { desc = "Window right" })
-map("n", "<C-Left>", "<C-w>h", { desc = "Window left (alternative)" })
-map("n", "<C-Right>", "<C-w>l", { desc = "Window right (alternative)" })
+bind("window.left", "<C-w>h")
+bind("window.down", "<C-w>j")
+bind("window.up", "<C-w>k")
+bind("window.right", "<C-w>l")
+bind("window.left_alt", "<C-w>h")
+bind("window.right_alt", "<C-w>l")
 
--- Buffers.
-map("n", "<F2>", "<cmd>bprevious<CR>", { desc = "Previous buffer" })
-map("n", "<F3>", "<cmd>bnext<CR>", { desc = "Next buffer" })
+-- <leader>bo: close the other buffers, except what closing could lose or
+-- disturb: a buffer with unsaved changes, one on screen in any window of any
+-- tab, and anything that is not a plain file (a terminal, the agent's).
+bind("buffer.close_others", function()
+  local cur, shown = vim.api.nvim_get_current_buf(), {}
+  for _, win in ipairs(vim.api.nvim_list_wins()) do shown[vim.api.nvim_win_get_buf(win)] = true end
+  local closed, unsaved, onscreen = 0, {}, {}
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if b ~= cur and vim.bo[b].buflisted and vim.bo[b].buftype == "" then
+      local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t")
+      if name == "" then name = "[No Name]" end
+      if vim.bo[b].modified then
+        unsaved[#unsaved + 1] = name
+      elseif shown[b] then
+        onscreen[#onscreen + 1] = name
+      elseif pcall(vim.cmd.bdelete, b) then
+        closed = closed + 1
+      end
+    end
+  end
+  local kept = {}
+  if #unsaved > 0 then kept[#kept + 1] = "unsaved: " .. table.concat(unsaved, ", ") end
+  if #onscreen > 0 then kept[#kept + 1] = "on screen: " .. table.concat(onscreen, ", ") end
+  if closed == 0 and #kept == 0 then return notify("No other buffers to close.") end
+  local msg = ("Closed %d buffer%s"):format(closed, closed == 1 and "" or "s")
+  if #kept > 0 then
+    msg = msg .. ("; kept %d (%s)"):format(#unsaved + #onscreen, table.concat(kept, "; "))
+  end
+  notify(msg .. ".")
+end)
+
+-- <leader>xq / <leader>xl: open or close the quickfix list (search results,
+-- compiler errors) or this window's location list (m/ fills one).
+bind("list.quickfix", function()
+  if vim.fn.getqflist({ winid = 0 }).winid ~= 0 then return vim.cmd.cclose() end
+  if #vim.fn.getqflist() == 0 then return notify("The quickfix list is empty.") end
+  vim.cmd.copen()
+end)
+bind("list.location", function()
+  if vim.fn.getloclist(0, { winid = 0 }).winid ~= 0 then return vim.cmd.lclose() end
+  if #vim.fn.getloclist(0) == 0 then return notify("This window has no location list.") end
+  vim.cmd.lopen()
+end)
+
+-- <leader>cw: remove trailing whitespace, in the whole buffer or (Visual
+-- mode) the selected lines. One u brings it all back; the cursor and the
+-- last search stay as they were. Never automatic: in someone else's file,
+-- that would bury the real change under whitespace in the diff.
+local function trim_trailing(first, last)
+  local n = 0
+  for _, line in ipairs(vim.api.nvim_buf_get_lines(0, first - 1, last, false)) do
+    if line:find("[ \t]$") then n = n + 1 end
+  end
+  if n == 0 then return notify("No trailing whitespace.") end
+  if not vim.bo.modifiable then return notify("This buffer cannot be changed.", vim.log.levels.WARN) end
+  local view = vim.fn.winsaveview()
+  vim.cmd(("keepjumps keeppatterns %d,%ds/\\s\\+$//e"):format(first, last))
+  vim.fn.winrestview(view)
+  notify(("Trailing whitespace removed from %d line%s."):format(n, n == 1 and "" or "s"))
+end
+bind("code.trim", function() trim_trailing(1, vim.fn.line("$")) end)
+bind("code.trim_selection", function()
+  local a, b = vim.fn.line("v"), vim.fn.line(".")
+  vim.cmd("normal! \27")   -- leave Visual mode
+  trim_trailing(math.min(a, b), math.max(a, b))
+end)
 
 -- The config itself, and a quiet search highlight.
-map("n", "<leader><leader>ev", "<cmd>edit $MYVIMRC<CR>", { desc = "Edit init.lua" })
-map("n", "<leader><leader><space>", "<cmd>nohlsearch<CR>", { desc = "Clear search highlight" })
-
--- Insert mode: <Left> at column 1 climbs to the end of the previous line;
--- <Right> at the end of a line drops to the start of the next one.
--- expr = true: the function does not act itself, it returns the keys that
--- Neovim then presses ("<Esc>kA" = leave Insert, line up, append at the end).
--- col(".") is the cursor column, col("$") one past the end of the line.
-map("i", "<Left>", function()
-  if vim.fn.col(".") == 1 and vim.fn.line(".") > 1 then return "<Esc>kA" end
-  return "<Left>"
-end, { expr = true, desc = "Wrap-left" })
-map("i", "<Right>", function()
-  if vim.fn.col(".") >= vim.fn.col("$") and vim.fn.line(".") < vim.fn.line("$") then return "<Esc>j0i" end
-  return "<Right>"
-end, { expr = true, desc = "Wrap-right" })
+bind("config.edit", "<cmd>edit $MYVIMRC<CR>")
+bind("search.clear", "<cmd>nohlsearch<CR>")
 
 -- Terminal mode: <Esc> returns to Normal mode — except inside the fuzzy
 -- finder, where <Esc> must keep its job of closing the picker.
 -- <C-\><C-n> is the key sequence that leaves Terminal mode.
-map("t", "<Esc>", function()
+bind("terminal.normal", function()
   return vim.bo.filetype == "fzf" and "<Esc>" or [[<C-\><C-n>]]
-end, { expr = true, desc = "Terminal normal mode" })
+end, { expr = true })
 
--- <C-]>: definition via LSP when a server is attached, otherwise a ctags tags file.
-map("n", "<C-]>", function()
-  -- get_clients({ bufnr = 0, method = ... }): the language servers attached to
-  -- the current buffer (0) that can answer that request.
-  if #vim.lsp.get_clients({ bufnr = 0, method = "textDocument/definition" }) > 0 then
-    vim.lsp.buf.definition()
-  elseif #vim.fn.tagfiles() > 0 then
-    local word = vim.fn.expand("<cword>")
-    if word ~= "" then pcall(vim.cmd.tag, word) end
-  else
-    notify("No language server attached and no tags file (try :Longhand doctor or ctags -R).", vim.log.levels.WARN)
-  end
-end, { desc = "Go to definition (LSP or tags)" })
-
--- Neovim 0.11+ ships gra/gri/grn/grr/grt/grx. Our habit is a bare `gr` for
--- references, and the prefix would make it wait for 'timeoutlen'; each of
--- those actions already has a home key (see section 10), so the defaults go.
-for _, lhs in ipairs({ "gra", "gri", "grn", "grr", "grt", "grx" }) do
-  pcall(vim.keymap.del, "n", lhs)
-  pcall(vim.keymap.del, "x", lhs)
-end
+-- <C-]> is Neovim's own: the language server's definition where one is
+-- attached (its 'tagfunc'), else a ctags tags file. So are the gr… keys:
+-- grn rename, gra code action, grx code lens; grr, gri, grt and gO are
+-- set again in section 10 to show their lists in the fuzzy finder.
 
 -- ============================================================================
 -- 8. Language registry
@@ -3315,6 +3784,57 @@ local function fzf_cmd(sub)
   return function() with_fzf(function() vim.cmd("FzfLua " .. sub) end) end
 end
 
+-- Opening a file from the finder. fzf-lua switches to the buffer through an
+-- API call, where Neovim cannot ask the E325 question of an existing swap
+-- file: the prompt shows one line and the file does not open. So a file that
+-- has a swap file is opened with :edit instead, once the finder is gone,
+-- where the full question appears; everything else is fzf-lua's own action.
+local function has_swap(path)
+  -- Already open here: no question to ask. Compared by the exact name, as
+  -- bufnr() matches parts of names and fzf-lua's preview buffers carry the
+  -- file's path in theirs.
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == path then return false end
+  end
+  -- Where Neovim would put this file's swap file ('directory'): a name
+  -- ending in // holds the full path with / turned into %; "." is the
+  -- file's own directory, as .name.swp. (swapfilelist() gets the paths of
+  -- a // directory wrong in 0.12, so they are built here.)
+  for _, dir in ipairs(vim.split(vim.o.directory, ",", { trimempty = true })) do
+    local pattern
+    if dir == "." then
+      pattern = vim.fs.dirname(path) .. "/." .. vim.fs.basename(path) .. ".sw?"
+    elseif dir:sub(-2) == "//" then
+      pattern = vim.fn.expand(dir:sub(1, -3)) .. "/" .. path:gsub("/", "%%") .. ".sw?"
+    else
+      pattern = vim.fn.expand(dir) .. "/" .. vim.fs.basename(path) .. ".sw?"
+    end
+    for _, sw in ipairs(vim.fn.glob(pattern, true, true)) do
+      if not vim.fn.swapinfo(sw).error then return true end
+    end
+  end
+  return false
+end
+local function finder_open(selected, opts)
+  local actions = require("fzf-lua.actions")
+  if #selected == 1 then
+    local entry = require("fzf-lua.path").entry_to_file(selected[1], opts)
+    local path = entry.path and not entry.uri and vim.fn.fnamemodify(entry.path, ":p")
+    if path and has_swap(path) then
+      vim.schedule(function()
+        -- The E325 message counts as an error even when the file opens, so
+        -- success is judged by the buffer shown afterwards.
+        pcall(vim.cmd.edit, vim.fn.fnameescape(path))
+        if vim.api.nvim_buf_get_name(0) == path and (entry.line or 0) > 0 then
+          pcall(vim.api.nvim_win_set_cursor, 0, { entry.line, math.max(0, (entry.col or 1) - 1) })
+        end
+      end)
+      return
+    end
+  end
+  return actions.file_edit_or_qf(selected, opts)
+end
+
 -- Core command-line tools are fetched quietly shortly after startup.
 vim.api.nvim_create_autocmd("VimEnter", {
   once = true,
@@ -3440,32 +3960,34 @@ vim.api.nvim_create_autocmd("LspAttach", {
   group = vim.api.nvim_create_augroup("longhand_lsp", { clear = true }),
   callback = function(ev)
     local buf = ev.buf
-    local function bmap(lhs, rhs, desc) map("n", lhs, rhs, { buffer = buf, desc = desc }) end
+    local function bmap(id, rhs) bind(id, rhs, { buffer = buf }) end
 
-    bmap("gr", picker("lsp_references", vim.lsp.buf.references), "References")
-    bmap("gy", function()
-      if first_supporting(buf, "textDocument/typeDefinition") then
-        picker("lsp_typedefs", vim.lsp.buf.type_definition)()
-      else
-        vim.lsp.buf.definition()
-      end
-    end, "Type definition (fallback: definition)")
-    bmap("gI", function()
+    -- Neovim's own gr… keys, shown in the fuzzy finder as kickstart does: a
+    -- list with a preview when there are several answers, a jump when one.
+    bmap("code.references", picker("lsp_references", vim.lsp.buf.references))
+    bmap("code.definitions", picker("lsp_definitions", vim.lsp.buf.definition))
+    bmap("code.declaration", picker("lsp_declarations", vim.lsp.buf.declaration))
+    -- Where the server cannot answer (clangd has no implementation of a C
+    -- function), the definition is the next best place to look.
+    bmap("code.implementation", function()
       if first_supporting(buf, "textDocument/implementation") then
         picker("lsp_implementations", vim.lsp.buf.implementation)()
       else
         vim.lsp.buf.definition()
       end
-    end, "Implementation (fallback: definition)")
-    bmap("[g", function() vim.diagnostic.jump({ count = -1, float = true }) end, "Previous diagnostic")
-    bmap("]g", function() vim.diagnostic.jump({ count = 1, float = true }) end, "Next diagnostic")
-    bmap("gl", vim.diagnostic.open_float, "Line diagnostics")
-    bmap("<leader>rn", vim.lsp.buf.rename, "Rename symbol")
-    map({ "n", "x" }, "<leader>ca", vim.lsp.buf.code_action, { buffer = buf, desc = "Code action" })
+    end)
+    bmap("code.type", function()
+      if first_supporting(buf, "textDocument/typeDefinition") then
+        picker("lsp_typedefs", vim.lsp.buf.type_definition)()
+      else
+        vim.lsp.buf.definition()
+      end
+    end)
+    bmap("code.document_symbols", picker("lsp_document_symbols", vim.lsp.buf.document_symbol))
 
     local client = vim.lsp.get_client_by_id(ev.data.client_id)
     if client and client.name == "clangd" then
-      bmap("<leader>ch", function()
+      bmap("code.source_header", function()
         -- client:request(method, params, handler, buf) sends one LSP request;
         -- switchSourceHeader is a clangd extension of the protocol.
         client:request("textDocument/switchSourceHeader", vim.lsp.util.make_text_document_params(buf),
@@ -3476,10 +3998,65 @@ vim.api.nvim_create_autocmd("LspAttach", {
               vim.cmd.edit(vim.uri_to_fname(result))
             end
           end, buf)
-      end, "Switch source/header (clangd)")
+      end)
     end
   end,
 })
+
+-- Code relations, in the code family <leader>c (the letters are cscope's): c
+-- who calls this, d what this calls, p parent classes, s subclasses, i
+-- which files include this one. Not under <C-\>, cscope's own prefix: that
+-- key alone toggles the floating terminal, and would wait for these. Set for
+-- every buffer, not only on LspAttach: where a language server cannot
+-- answer, the key says so, instead of doing nothing.
+local function relation(method, name, fallback, what)
+  return function()
+    if #vim.lsp.get_clients({ bufnr = 0, method = method }) == 0 then
+      -- Two cases, said apart: no server at all, or servers that are there
+      -- but cannot answer this (lua_ls has no call hierarchy).
+      local names = vim.tbl_map(function(c) return c.name end, vim.lsp.get_clients({ bufnr = 0 }))
+      if #names == 0 then
+        notify("No language server here can show " .. what .. " (see :Longhand doctor).", vim.log.levels.WARN)
+      else
+        notify(table.concat(names, ", ") .. " cannot show " .. what .. ".", vim.log.levels.WARN)
+      end
+      return
+    end
+    picker(name, fallback)()
+  end
+end
+bind("code.callers", relation("textDocument/prepareCallHierarchy", "lsp_incoming_calls",
+  vim.lsp.buf.incoming_calls, "callers"))
+bind("code.callees", relation("textDocument/prepareCallHierarchy", "lsp_outgoing_calls",
+  vim.lsp.buf.outgoing_calls, "callees"))
+bind("code.parents", relation("textDocument/prepareTypeHierarchy", "lsp_type_super",
+  function() vim.lsp.buf.typehierarchy("supertypes") end, "parent classes"))
+bind("code.children", relation("textDocument/prepareTypeHierarchy", "lsp_type_sub",
+  function() vim.lsp.buf.typehierarchy("subtypes") end, "child classes"))
+-- gW, the project's symbols: for every buffer too, saying so where no
+-- language server can answer.
+bind("code.symbol", relation("workspace/symbol", "lsp_live_workspace_symbols",
+  vim.lsp.buf.workspace_symbol, "project symbols"))
+
+-- <leader>ci: the files with an #include of this one, by searching the working
+-- directory with ripgrep. No language server needed: clangd cannot answer it.
+bind("code.includers", function()
+  local name = vim.fn.expand("%:t")
+  if name == "" then return notify("This buffer has no file name.", vim.log.levels.WARN) end
+  if not exe("rg") then return notify(keytext("code.includers") .. " needs ripgrep (rg).", vim.log.levels.WARN) end
+  -- #include "util.h", #include <util.h>, #include "lib/util.h" (a Rust regex;
+  -- vim.pesc escapes the name with %, which becomes the regex's \).
+  local pattern = [[^\s*#\s*include\s*[<"]([^<>"]*/)?]] .. vim.pesc(name):gsub("%%", "\\") .. '[>"]'
+  local ok, fzf = pcall(require, "fzf-lua")
+  if ok and exe("fzf") then
+    fzf.grep({ search = pattern, no_esc = true, prompt = "Includes " .. name .. "> " })
+  else
+    local hits = vim.fn.systemlist({ "rg", "--vimgrep", "-e", pattern })
+    if #hits == 0 then return notify("No file includes " .. name .. ".") end
+    vim.fn.setqflist({}, " ", { title = "Files including " .. name, lines = hits, efm = "%f:%l:%c:%m" })
+    vim.cmd.copen()
+  end
+end)
 
 -- :LspInfo, a short name for the LSP health report.
 -- A string instead of a function: the command runs that Ex command.
@@ -3489,9 +4066,9 @@ vim.api.nvim_create_user_command("LspInfo", "checkhealth vim.lsp", { desc = "LSP
 -- 11. Run & debug
 -- ============================================================================
 
--- <F6> runs the current file; <F7> runs the project around it. Both use a
--- floating terminal; press <Esc> then q to close it after the program ends.
--- Projects without a recognised build file fall back to running the file.
+-- <C-F5> runs the project around the current file, or the file itself when
+-- there is no recognised build file. It uses a floating terminal; press
+-- <Esc> then q to close it after the program ends.
 local function q(s) return vim.fn.shellescape(s) end
 local CD = IS_WIN and "cd /d " or "cd "
 
@@ -3567,8 +4144,9 @@ local function run_project()
   run_in_terminal(CD .. q(best_root) .. " && " .. best_cmd)
 end
 
-map("n", "<F6>", run_file, { desc = "Run current file" })
-map("n", "<F7>", run_project, { desc = "Run project" })
+-- One run key: the project when there is one, else this file (run_project
+-- falls back to run_file by itself).
+bind("run.start", run_project)
 
 -- Debug adapters, fetched on the first <F5> in a language that has one.
 local DAP = {
@@ -3804,7 +4382,7 @@ if SETTINGS.agent then
       vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
       if not p then return end
       tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
-      report(lead("as") .. " now sends to " .. p[2] .. " " .. p[3])
+      report(keytext("agent.send") .. " now sends to " .. p[2] .. " " .. p[3])
     end)
   end
 
@@ -3870,8 +4448,8 @@ if SETTINGS.agent then
   -- in sidekick.nvim; none of the listed agents uses Ctrl+Q). Neovim's own
   -- Ctrl+\ Ctrl+N works as well.
   local function agent_keys(buf)
-    vim.keymap.set("t", "<Esc>", "<Esc>", { buffer = buf, desc = "Esc to the agent" })
-    vim.keymap.set("t", "<C-q>", [[<C-\><C-n>]], { buffer = buf, desc = "Leave Terminal mode" })
+    bind("agent.esc", "<Esc>", { buffer = buf })
+    bind("agent.leave", [[<C-\><C-n>]], { buffer = buf })
   end
   -- Show the agent's window, starting the agent first when none is running.
   -- Paths sent to it are relative to the directory it was started in.
@@ -3905,7 +4483,7 @@ if SETTINGS.agent then
         :format(SETTINGS.agent_cmd), vim.log.levels.INFO)
     end
     vim.ui.select(agent_list(), {
-      prompt = "Which agent should " .. lead("aa") .. " run?",
+      prompt = "Which agent should " .. keytext("agent.terminal") .. " run?",
       format_item = function(a)
         local mark = a[1] == vim.g.LONGHAND_AGENT and "   (current)" or ""
         return ("%-24s %-20s%s%s"):format(a[1], a[2], installed(a[2]) and "" or "   not installed", mark)
@@ -3926,8 +4504,8 @@ if SETTINGS.agent then
       end
       vim.g.LONGHAND_AGENT = a[1]
       if then_ then then_(a) else
-        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and (" for " .. lead("aa") .. " outside tmux.") or
-          ("; " .. lead("aa") .. " starts it.")) } }, false, {})
+        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and (" for " .. keytext("agent.terminal") .. " outside tmux.") or
+          ("; " .. keytext("agent.terminal") .. " starts it.")) } }, false, {})
       end
     end)
   end
@@ -3948,7 +4526,7 @@ if SETTINGS.agent then
   end
   local function send_builtin(req)
     if not agent_alive() then
-      return notify(("No agent running here: %s starts it, then %s sends."):format(lead("aa"), lead("as")),
+      return notify(("No agent running here: %s starts it, then %s sends."):format(keytext("agent.terminal"), keytext("agent.send")),
         vim.log.levels.WARN)
     end
     agent_show(false)
@@ -3967,23 +4545,23 @@ if SETTINGS.agent then
     if not req then return notify(why, vim.log.levels.WARN) end
     if SELF then send_tmux(req) else send_builtin(req) end
   end
-  map("n", "<leader>as", function() send() end, { desc = "Send this file to the agent" })
-  map("x", "<leader>as", function()
+  bind("agent.send", function() send() end)
+  bind("agent.send_selection", function()
     local l1, l2 = vim.fn.line("v"), vim.fn.line(".")
     vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
     send(l1, l2)
-  end, { desc = "Send the selection to the agent" })
+  end)
   -- "Where sends go": the pane inside tmux, the agent program outside.
-  map("n", "<leader>at", function()
+  bind("agent.choose", function()
     if SELF then choose_tmux() else agent_choose() end
-  end, { desc = "Choose the agent (inside tmux: its pane)" })
-  map("n", "<leader>aa", function()
+  end)
+  bind("agent.terminal", function()
     if SELF then
-      return notify(("Inside tmux the agent runs in a pane of its own; %s sends to it."):format(lead("as")),
+      return notify(("Inside tmux the agent runs in a pane of its own; %s sends to it."):format(keytext("agent.send")),
         vim.log.levels.INFO)
     end
     agent_toggle()
-  end, { desc = "Agent terminal (toggle)" })
+  end)
 end
 
 -- ============================================================================
@@ -4136,17 +4714,15 @@ local plugins = {
   },
   {
     "folke/which-key.nvim", event = "VeryLazy",
-    opts = {
-      spec = {
-        -- Named in Visual mode too where that mode has keys under them.
-        { "<leader>c", group = "code / guides", mode = { "n", "x" } }, { "<leader>d", group = "debug" },
-        { "<leader>h", group = "git changes" }, { "<leader>g", group = "git review" },
-        { "<leader>a", group = "AI agent", mode = { "n", "x" } },
-        { "<leader>f", group = "find / format" }, { "<leader>i", group = "indent" },
-        { "<leader>n", group = "neogen docs" }, { "<leader>q", group = "session" },
-        { "<leader>r", group = "rename / grep" }, { "<leader>t", group = "toggle" },
-      },
-    },
+    opts = function()
+      -- The group names of KEYS.prefixes (section 1a); named in Visual mode
+      -- too where that mode has keys under them.
+      local spec = {}
+      for _, g in ipairs(KEYS.prefixes) do
+        if g.which_key ~= false then spec[#spec + 1] = { g[1], group = g[2], mode = g[3] } end
+      end
+      return { spec = spec }
+    end,
   },
   {
     "lukas-reineke/indent-blankline.nvim", main = "ibl", event = { "BufReadPost", "BufNewFile" },
@@ -4161,7 +4737,7 @@ local plugins = {
       vim.api.nvim_set_hl(0, "IblScope", { link = "Function" })
       require("ibl").setup(opts)
     end,
-    keys = { { "<leader>ig", "<cmd>IBLToggle<CR>", desc = "Indent guides toggle" } },
+    keys = lazy_keys({ { "toggle.indent_guides", "<cmd>IBLToggle<CR>" } }),
   },
   {
     "HiPhish/rainbow-delimiters.nvim", event = { "BufReadPost", "BufNewFile" },
@@ -4188,21 +4764,37 @@ local plugins = {
       local skip_fd = " --exclude '*.patch' --exclude '*.diff' --exclude '*.rej' --exclude '*.orig'"
       local skip_rg = " -g '!*.patch' -g '!*.diff' -g '!*.rej' -g '!*.orig'"
       return {
+        -- Enter on a file: finder_open (section 9), for files with a swap file.
+        actions = { files = { true, ["enter"] = finder_open } },
         files = {
           fd_opts = "--color=never --type f --type l --hidden --follow --exclude .git" .. skip_fd,
           rg_opts = "--color=never --files --hidden --follow -g '!.git'" .. skip_rg,
         },
       }
     end,
-    keys = {
-      -- fzf_cmd (section 9): runs :FzfLua only once the fzf program is here.
-      { "<C-p>", fzf_cmd("files"), desc = "Find files" },
-      { "<leader>ff", fzf_cmd("files"), desc = "Find files" },
-      { "<leader>fb", fzf_cmd("buffers"), desc = "Buffers" },
-      { "<leader>fh", fzf_cmd("helptags"), desc = "Help tags" },
-      { "<leader>fo", fzf_cmd("oldfiles"), desc = "Recent files" },
-      { "<leader>rg", fzf_cmd("live_grep"), desc = "Live grep" },
-    },
+    -- fzf_cmd (section 9): runs :FzfLua only once the fzf program is here.
+    keys = lazy_keys({
+      { "file.find", fzf_cmd("files") },
+      { "file.recent", fzf_cmd("oldfiles") },
+      { "buffer.list", fzf_cmd("buffers") },
+      { "search.grep", fzf_cmd("live_grep") },
+      -- One key, two modes: the word under the cursor, or in Visual mode the
+      -- selected text (mode() still says Visual while the key runs).
+      { "search.word", function()
+        with_fzf(function()
+          local visual = vim.fn.mode():find("^[vV\22]") ~= nil
+          require("fzf-lua")[visual and "grep_visual" or "grep_cword"]()
+        end)
+      end },
+      { "search.in_buffer", fzf_cmd("blines") },
+      { "search.open_files", fzf_cmd("lines") },
+      { "search.diagnostics", fzf_cmd("diagnostics_workspace") },
+      { "search.resume", fzf_cmd("resume") },
+      { "config.help", fzf_cmd("helptags") },
+      { "config.keymaps", fzf_cmd("keymaps") },
+      { "config.commands", fzf_cmd("commands") },
+      { "config.pickers", fzf_cmd("builtin") },
+    }),
   },
   {
     "nvim-neo-tree/neo-tree.nvim", branch = "v3.x", cmd = "Neotree",
@@ -4217,16 +4809,16 @@ local plugins = {
       filesystem = { follow_current_file = { enabled = true }, use_libuv_file_watcher = true },
       window = { width = 34 },
     },
-    keys = { { "<leader>e", "<cmd>Neotree toggle<CR>", desc = "Explorer (neo-tree)" } },
+    keys = lazy_keys({ { "file.tree", "<cmd>Neotree toggle<CR>" } }),
   },
   {
     "stevearc/oil.nvim", lazy = false,   -- lazy=false so `nvim some/dir` opens Oil
     opts = {},
-    keys = { { "-", "<cmd>Oil<CR>", desc = "Oil (parent directory)" } },
+    keys = lazy_keys({ { "file.oil", "<cmd>Oil<CR>" } }),
   },
   {
     "hedyhli/outline.nvim", cmd = "Outline", opts = {},
-    keys = { { "<leader>o", "<cmd>Outline<CR>", desc = "Outline (symbols)" } },
+    keys = lazy_keys({ { "code.outline", "<cmd>Outline<CR>" } }),
   },
 
   -- Language intelligence ---------------------------------------------------
@@ -4282,21 +4874,20 @@ local plugins = {
         -- unseen. In a snippet (a function's arguments, say), <Tab>/<S-Tab>
         -- move between its fields even while the menu is open, and the arrows
         -- pick from the menu; with snippet_tab = false the menu comes first.
-        keymap = {
-          preset = "none",
-          ["<CR>"]      = { "accept", "fallback" },
-          ["<Tab>"]     = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
-                            or { "select_next", "snippet_forward", "fallback" },
-          ["<S-Tab>"]   = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
-                            or { "select_prev", "snippet_backward", "fallback" },
-          ["<Down>"]    = { "select_next", "fallback" },
-          ["<Up>"]      = { "select_prev", "fallback" },
-          ["<C-space>"] = { "show", "show_documentation", "hide_documentation" },
-          ["<C-e>"]     = { "cancel", "fallback" },
-          ["<C-b>"]     = { "scroll_documentation_up", "fallback" },
-          ["<C-f>"]     = { "scroll_documentation_down", "fallback" },
-          ["<C-k>"]     = { "show_signature", "hide_signature", "fallback" },
-        },
+        keymap = blink_keys({
+          ["complete.accept"]    = { "accept", "fallback" },
+          ["complete.next"]      = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
+                                     or { "select_next", "snippet_forward", "fallback" },
+          ["complete.prev"]      = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
+                                     or { "select_prev", "snippet_backward", "fallback" },
+          ["complete.down"]      = { "select_next", "fallback" },
+          ["complete.up"]        = { "select_prev", "fallback" },
+          ["complete.show"]      = { "show", "show_documentation", "hide_documentation" },
+          ["complete.cancel"]    = { "cancel", "fallback" },
+          ["complete.doc_up"]    = { "scroll_documentation_up", "fallback" },
+          ["complete.doc_down"]  = { "scroll_documentation_down", "fallback" },
+          ["complete.signature"] = { "show_signature", "hide_signature", "fallback" },
+        }),
         completion = {
           list = { selection = { preselect = false, auto_insert = false } },
           documentation = { auto_show = true, auto_show_delay_ms = 300 },
@@ -4341,7 +4932,7 @@ local plugins = {
       --             section; paths: files at a fixed place in a project folder
       --   absent    never on save (shfmt: .editorconfig alone proves nothing)
       -- Language servers format on save only where `lsp` says so (Java with
-      -- Eclipse formatter settings). <leader>f formats by hand without limits.
+      -- Eclipse formatter settings). <leader>cf formats by hand without limits.
       local function has_key(json_key)
         return function(path)
           local ok, data = pcall(vim.json.decode, LC.read_file(path) or "")
@@ -4414,21 +5005,21 @@ local plugins = {
         end,
       }
     end,
-    keys = {
-      { "<leader>f", function() require("conform").format({ timeout_ms = 2000 }) end, desc = "Format buffer" },
-      { "<leader>tf", function()
+    keys = lazy_keys({
+      { "code.format", function() require("conform").format({ timeout_ms = 2000 }) end },
+      { "toggle.format_on_save", function()
         vim.g.format_on_save = not vim.g.format_on_save
         notify("Format on save: " .. (vim.g.format_on_save and "ON" or "OFF"))
-      end, desc = "Toggle format-on-save" },
-    },
+      end },
+    }),
   },
   {
     "danymat/neogen", cmd = "Neogen",
     opts = { snippet_engine = "luasnip" },
-    keys = {
-      { "<leader>ng", function() require("neogen").generate() end, desc = "Neogen: document symbol" },
-      { "<leader>nf", function() require("neogen").generate({ type = "file" }) end, desc = "Neogen: file header" },
-    },
+    keys = lazy_keys({
+      { "edit.doc_comment", function() require("neogen").generate() end },
+      { "edit.file_header", function() require("neogen").generate({ type = "file" }) end },
+    }),
   },
   { "windwp/nvim-autopairs", event = "InsertEnter", opts = { check_ts = false, disable_filetype = { "fzf", "vim" } } },
   { "kylechui/nvim-surround", event = "VeryLazy", opts = {} },
@@ -4436,7 +5027,9 @@ local plugins = {
   -- Terminal, git, sessions ---------------------------------------------------
   {
     "akinsho/toggleterm.nvim", version = "*", event = "VeryLazy",
-    opts = { open_mapping = [[<C-\>]], direction = "float", start_in_insert = true, shade_terminals = true },
+    -- open_mapping takes a key or a list of keys; none at all is false.
+    opts = { open_mapping = #keys_of("terminal.toggle") > 0 and keys_of("terminal.toggle") or false,
+      direction = "float", start_in_insert = true, shade_terminals = true },
   },
   { "tpope/vim-fugitive", cmd = { "Git", "G", "Gdiffsplit", "Gvdiffsplit", "Gread", "Gwrite", "Gblame" } },
   {
@@ -4445,7 +5038,7 @@ local plugins = {
     "rbong/vim-flog",
     cmd = { "Flog", "Flogsplit", "Floggit" },
     dependencies = { "tpope/vim-fugitive" },
-    keys = { { "<leader>gg", function() history_toggle("graph") end, desc = "Commit graph (toggle)" } },
+    keys = lazy_keys({ { "git.graph", function() history_toggle("graph") end } }),
   },
   {
     -- Every changed file in one tab: the list on the left, a side-by-side diff
@@ -4465,7 +5058,7 @@ local plugins = {
         diff_buf_win_enter = function() vim.opt_local.wrap = false end,
       },
     },
-    keys = {
+    keys = lazy_keys({
       -- What is not committed yet: on top of the last commit, what an agent
       -- (or you) has changed since.
       {
@@ -4474,7 +5067,7 @@ local plugins = {
         -- tab variable t:longhand_origin, which goes away with the tab;
         -- closing it from inside returns there instead of to whatever tab
         -- Neovim picks. Without that tab, Neovim's choice stands.
-        "<leader>gd",
+        "git.review",
         function()
           local from = vim.api.nvim_get_current_tabpage()
           local origin = vim.t.longhand_origin
@@ -4486,12 +5079,11 @@ local plugins = {
             vim.api.nvim_set_current_tabpage(origin)
           end
         end,
-        desc = "Review uncommitted changes (toggle)",
       },
       {
         -- A whole branch against its base, e.g. an agent's branch or a pull
         -- request: A...B is everything B has since it left A.
-        "<leader>gD",
+        "git.review_branch",
         function()
           -- Its review still open: as the history keys, pressed in the tab it
           -- was opened from or inside it, it closes; pressed in any other
@@ -4542,16 +5134,15 @@ local plugins = {
             end
           end)
         end,
-        desc = "Review a branch against its base (toggle)",
       },
       -- The commit history: commits listed at the bottom, newest first; the
       -- one under the cursor shows its changed files and their diffs above.
       -- :DiffviewFileHistory opens a new tab each time and has no toggle, so
       -- the tab it opened is kept here: the same key again closes it, the
       -- other key replaces it.
-      { "<leader>gl", function() history_toggle("repo") end, desc = "Commit history of the repository (toggle)" },
-      { "<leader>gL", function() history_toggle("file") end, desc = "Commit history of this file (toggle)" },
-    },
+      { "git.history", function() history_toggle("repo") end },
+      { "git.file_history", function() history_toggle("file") end },
+    }),
   },
   {
     -- The sign column marks lines changed since the last commit (more exactly,
@@ -4583,23 +5174,31 @@ local plugins = {
         -- these keys exist only there.
         on_attach = function(buf)
           local gs = require("gitsigns")
-          local function o(desc) return { buffer = buf, desc = desc } end
-          map("n", "]h", function() gs.nav_hunk("next") end, o("Next git change"))
-          map("n", "[h", function() gs.nav_hunk("prev") end, o("Previous git change"))
-          map("n", "<leader>hp", gs.preview_hunk, o("Preview this git change"))
-          map("n", "<leader>hr", gs.reset_hunk, o("Undo this git change (u restores it)"))
-          map("n", "<leader>hb", function() gs.blame_line({ full = true }) end, o("Who changed this line, in which commit"))
-          map("n", "<leader>hB", toggle_base, o("Git changes: since last commit / since last push"))
+          local o = { buffer = buf }
+          -- ]c / [c as kickstart has them: in a diff window Neovim's own
+          -- "next / previous difference", elsewhere the next git change.
+          local function change(dir, key)
+            return function()
+              if vim.wo.diff then return vim.cmd.normal({ key, bang = true }) end
+              gs.nav_hunk(dir)
+            end
+          end
+          bind("git.next_change", change("next", "]c"), o)
+          bind("git.prev_change", change("prev", "[c"), o)
+          bind("git.preview", gs.preview_hunk, o)
+          bind("git.discard_change", gs.reset_hunk, o)
+          bind("git.blame", function() gs.blame_line({ full = true }) end, o)
+          bind("git.base", toggle_base, o)
         end,
       }
     end,
   },
   {
     "folke/persistence.nvim", event = "BufReadPre", opts = {},
-    keys = {
-      { "<leader>qs", function() require("persistence").load() end, desc = "Restore session (this directory)" },
-      { "<leader>ql", function() require("persistence").load({ last = true }) end, desc = "Restore last session" },
-    },
+    keys = lazy_keys({
+      { "session.restore", function() require("persistence").load() end },
+      { "session.last", function() require("persistence").load({ last = true }) end },
+    }),
   },
 
   -- Debugging (adapters are fetched on the first <F5>) -------------------------
@@ -4613,24 +5212,24 @@ local plugins = {
       dap.listeners.before.event_terminated.longhand = function() dapui.close() end
       dap.listeners.before.event_exited.longhand = function() dapui.close() end
     end,
-    keys = {
-      { "<F5>", dap_continue, desc = "Debug: continue / start" },
-      { "<F9>", function() require("dap").toggle_breakpoint() end, desc = "Debug: toggle breakpoint" },
-      { "<F10>", function() require("dap").step_over() end, desc = "Debug: step over" },
-      { "<F11>", function() require("dap").step_into() end, desc = "Debug: step into" },
-      { "<F12>", function() require("dap").step_out() end, desc = "Debug: step out" },
+    keys = lazy_keys({
+      { "debug.continue", dap_continue },
+      { "debug.stop", function() require("dap").terminate() end },
+      { "debug.breakpoint", function() require("dap").toggle_breakpoint() end },
+      { "debug.step_over", function() require("dap").step_over() end },
+      { "debug.step_into", function() require("dap").step_into() end },
+      { "debug.step_out", function() require("dap").step_out() end },
       {
-        "<leader>db",
+        "debug.condition",
         function()
           local cond = vim.fn.input("Breakpoint condition: ")
           vim.api.nvim_echo({}, false, {})   -- clear the answered prompt, as for <leader>gD
           require("dap").set_breakpoint(cond)
         end,
-        desc = "Debug: conditional breakpoint",
       },
-      { "<leader>dr", function() require("dap").repl.toggle() end, desc = "Debug: REPL" },
-      { "<leader>du", function() require("dapui").toggle() end, desc = "Debug: UI toggle" },
-    },
+      { "debug.repl", function() require("dap").repl.toggle() end },
+      { "debug.ui", function() require("dapui").toggle() end },
+    }),
   },
 
   -- Your plugins -------------------------------------------------------------
@@ -4662,10 +5261,10 @@ require("lazy").setup(plugins, {
 pcall(function() require("nvim-treesitter").setup({}) end)
 
 -- Undo tree: Neovim 0.12 ships one; no plugin required.
-map("n", "<leader>u", function()
+bind("edit.undo_tree", function()
   vim.cmd.packadd("nvim.undotree")
   require("undotree").open()
-end, { desc = "UndoTree" })
+end)
 
 -- ============================================================================
 -- 13. Dashboard — a hexagram drawn in plain ASCII, so it survives any terminal
@@ -4728,12 +5327,18 @@ local function hexagram(n, title1, title2, version)
   return lines, hls, width
 end
 
-local DASH_ITEMS = {
-  { "f", "Find file", "FzfLua files" }, { "r", "Recent files", "FzfLua oldfiles" },
-  { "g", "Grep text", "FzfLua live_grep" }, { "s", "Restore session", "lua require('persistence').load()" },
-  { "e", "File explorer", "Neotree toggle" }, { "c", "Edit config", "edit $MYVIMRC" },
-  { "d", "Doctor", "Longhand doctor" }, { "u", "Plugins", "Lazy" }, { "q", "Quit", "qa" },
-}
+-- { key, label, command }: the key and the label come from the start.*
+-- actions of KEYS (section 1a); an action without a key is left out.
+local DASH_ITEMS = {}
+for _, item in ipairs({
+  { "start.files", "FzfLua files" }, { "start.recent", "FzfLua oldfiles" },
+  { "start.grep", "FzfLua live_grep" }, { "start.session", "lua require('persistence').load()" },
+  { "start.explorer", "Neotree toggle" }, { "start.config", "edit $MYVIMRC" },
+  { "start.doctor", "Longhand doctor" }, { "start.plugins", "Lazy" }, { "start.quit", "qa" },
+}) do
+  local key = keys_of(item[1])[1]
+  if key then DASH_ITEMS[#DASH_ITEMS + 1] = { key, ACTION[item[1]][4], item[2] } end
+end
 
 -- A namespace groups highlights (extmarks) so they can be cleared together.
 local dash = { buf = nil, ns = vim.api.nvim_create_namespace("longhand_dashboard") }
@@ -5721,7 +6326,7 @@ sub("agent", function()
     return notify("The agent keys are off (agent = false in SETTINGS).", vim.log.levels.INFO)
   end
   choose_agent()
-end, { desc = "Choose the AI agent " .. lead("aa") .. " runs outside tmux" })
+end, { desc = "Choose the AI agent " .. keytext("agent.terminal") .. " runs outside tmux" })
 
 -- ---------------------------------------------------------------------------
 -- 14c. :Longhand doctor — what is present, where it came from, and what is missing
@@ -5807,7 +6412,24 @@ sub("doctor", function()
       add("             then restart tmux (tmux kill-server).")
     end
     add(("  focus      %s"):format(focus == "on" and "focus events ✓"
-      or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(lead("gd"))))
+      or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(keytext("git.review"))))
+    add("")
+  end
+  -- Your keys (SETTINGS.keys) and what is wrong with them; shown only when
+  -- there is something to show.
+  if next(SETTINGS.keys) or #KEY_PROBLEMS > 0 then
+    add("Keys   (SETTINGS.keys)")
+    local ids = vim.tbl_keys(SETTINGS.keys)
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      if ACTION[id] then
+        local now = vim.tbl_map(typed, keys_of(id))
+        local was = vim.tbl_map(typed, as_list(ACTION[id][3]))
+        add(("  %-22s %s   (default %s)"):format(id, #now > 0 and table.concat(now, " ") or "no key",
+          table.concat(was, " ")))
+      end
+    end
+    for _, problem in ipairs(KEY_PROBLEMS) do add("  ! " .. problem) end
     add("")
   end
   add("Where Longhand lives, and what it set aside")

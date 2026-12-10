@@ -31,6 +31,7 @@ uninstalling restores it.
   <a href="#uninstall">Uninstall</a> ·
   <a href="#generations">Generations</a> ·
   <a href="#keymaps">Keymaps</a> ·
+  <a href="#understanding-and-tidying-code">Understanding code</a> ·
   <a href="#working-with-ai-agents">AI agents</a> ·
   <a href="#commands">Commands</a>
 </p>
@@ -48,7 +49,7 @@ nvim            # then  :Longhand doctor
 ```
 
 - **Use it**: `nvim file.c`. Language servers, formatters and debuggers download
-  the first time you open a file of that language. `<leader>` is `,`.
+  the first time you open a file of that language. `<leader>` is the space bar.
 - **Update**: `:Longhand update` moves to the newest release of Longhand. Restart,
   try it, then `:Longhand pin` to keep it or `:Longhand rollback` to drop it.
 - **Remove**: `:Longhand uninstall`.
@@ -226,7 +227,7 @@ own computer, not the server.
   terminal's own selection instead.
 - If `<C-h>` / `<C-l>` do not move between windows, the terminal keeps them
   for itself: `<C-Left>` / `<C-Right>` do the same
-  ([Keymaps](#global-normal-mode)).
+  ([Keymaps](#keymaps)).
 - **Windows**: use Windows Terminal. In the old console (conhost) the
   installer's warnings are not shown in red.
 - **Tabby**:
@@ -402,97 +403,250 @@ tools install there the first time each language is opened.
 
 <p align="right"><a href="#quick-links">↑ Back to links</a></p>
 
-`<leader>` stands for the leader key, `,` by default (`leader` in
-[Settings](#settings)): `<leader>ff` means `,` then `ff`.
+`<leader>` stands for the leader key, the space bar by default (`leader` in
+[Settings](#settings)): `<leader>ff` means the space bar, then `ff`.
 
-### Global (Normal mode)
+Keys come in families: the first key says what kind of thing the rest does.
+Press `<leader>` and wait to see the families with these names; press one of
+them and wait to see its keys.
+
+<!-- keys:families -->
+| Family | For |
+|:--|:--|
+| `<leader>a` | the AI agent |
+| `<leader>b` | buffers |
+| `<leader>c` | code: who calls what, parent classes and subclasses, includes, source / header, formatting, trailing whitespace ([Understanding and tidying code](#understanding-and-tidying-code)) |
+| `<leader>d` | debugging |
+| `<leader>f` | files: find, recent |
+| `<leader>g` | git: review and history |
+| `<leader>h` | git: the changes in this file |
+| `<leader>l` | the configuration, and help: init.lua, help, keys, commands |
+| `<leader>n` | doc comments (neogen) |
+| `<leader>q` | sessions |
+| `<leader>s` | search the project: text, the word under the cursor, diagnostics |
+| `<leader>t` | switching things on and off |
+| `<leader>x` | lists: quickfix and location list |
+| `m` | your highlighted lines |
+| `gr` | the language server: references, definitions, rename … (Neovim's own family) |
+| `]` / `[` | next / previous: change, diagnostic, buffer, list item |
+| `<F5>–<F11>` | running and debugging |
+<!-- /keys:families -->
+
+Every key Longhand sets, by family. `(language server)` marks keys that
+exist only in buffers with a language server; the git-change keys exist only
+in files tracked by git. Your own keys replace these through `keys` in
+[Settings](#settings).
+
+<!-- keys:all -->
+### Files
 
 | Key | Action |
 |:--|:--|
-| `-` | Oil (edit the parent directory as a buffer) |
-| `<C-]>` | Go to definition (LSP, else tags) |
-| `<C-h>` `<C-j>` `<C-k>` `<C-l>` | Window left / down / up / right |
-| `<C-Left>`, `<C-Right>` | Window left / right (for terminals that eat `<C-h>`/`<C-l>`: [Terminal](#terminal)) |
-| `<C-p>` | Find files |
-| `<C-\>` | Toggle floating terminal |
-| `<F2>` / `<F3>` | Previous / next buffer |
-| `<F5>` | Debug: start or continue (fetches the adapter on first use) |
-| `<F6>` | Run current file |
-| `<F7>` | Run project (Cargo, Go module, CMake, Make, npm, Maven or Gradle; else the file) |
-| `<F9>` | Toggle breakpoint |
-| `<F10>` / `<F11>` / `<F12>` | Step over / into / out |
-| `]h` / `[h` | Next / previous git change (in files tracked by git) |
+| `<C-p>` `<leader>ff` | Find files |
+| `<leader>fr` | Recent files |
+| `<leader>e` | File tree (neo-tree; closes itself when a file is opened; `.` there makes a folder the current directory) |
+| `-` | Oil: edit the parent directory as a buffer (`` ` `` there makes it the current directory) |
+
+### Search
+
+| Key | Action |
+|:--|:--|
+| `<leader>sg` | Search the text of every file under the current directory, as you type |
+| `<leader>sw` (also Visual) | Search the files for the word under the cursor (Visual mode: the selected text) |
+| `<leader>/` | Fuzzy search the lines of this buffer |
+| `<leader>s/` | Fuzzy search the lines of every open buffer, unsaved changes included |
+| `<leader>sd` | The diagnostics (errors, warnings) of every open buffer |
+| `<leader>sr` | Resume the last search |
+| `<Esc>` | Clear search highlight |
+
+### Buffers
+
+| Key | Action |
+|:--|:--|
+| `<leader>bb` | The open buffers |
+| `<leader>bo` | Close the other buffers, except those with unsaved changes, those on screen, and terminals |
+
+### Windows
+
+| Key | Action |
+|:--|:--|
+| `<C-h>` | Window left |
+| `<C-j>` | Window down |
+| `<C-k>` | Window up |
+| `<C-l>` | Window right |
+| `<C-Left>` | Window left, for terminals that eat `<C-h>` ([Terminal](#terminal)) |
+| `<C-Right>` | Window right, for terminals that eat `<C-l>` ([Terminal](#terminal)) |
+
+### Terminals
+
+| Key | Action |
+|:--|:--|
+| `<C-\>` (also Insert, Terminal) | Toggle floating terminal |
+| `<Esc>` (Terminal) | Leave Terminal mode (inside the fuzzy finder, `<Esc>` closes it instead) |
+
+### Understanding and tidying code (keys)
+
+| Key | Action |
+|:--|:--|
+| `grr` | References: a list when there are several, a jump when there is one (language server) |
+| `grd` | Definition: a list when there are several (`<C-]>` jumps to the first) (language server) |
+| `grD` | Declaration (language server) |
+| `gri` | Implementation; where the language server has none, the definition |
+| `grt` | Type definition; where the language server has none, the definition |
+| `gO` | Symbols of this file (language server) |
+| `gW` | Find a function, type or variable in the project by name (language server) |
+| `<leader>cc` | Who calls this function (language server) |
+| `<leader>cd` | What this function calls (language server) |
+| `<leader>cp` | Parent classes (language server) |
+| `<leader>cs` | Child classes, or subclasses (language server) |
+| `<leader>ci` | Files that `#include` this one (searches the current directory) |
+| `<leader>ch` | Switch source/header (clangd) |
+| `<leader>o` | Outline: the symbols of this file in a side bar that follows the cursor (again: close) |
+| `<leader>cf` | Format buffer |
+| `<leader>cw` | Remove trailing whitespace in the buffer (`u` brings it back) |
+| `<leader>cw` (Visual) | Remove trailing whitespace in the selected lines |
+
+### Editing
+
+| Key | Action |
+|:--|:--|
+| `<leader>u` | Undo tree (built into Neovim 0.12) |
+| `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
+| `<leader>nf` | Generate a file header comment (neogen) |
+
+### Your highlighted lines
+
+| Key | Action |
+|:--|:--|
 | `mm` | Highlight this line; on a highlighted line, clear it. A highlight moves with its line as you edit and lasts until Neovim exits. Mark `m` gives way to it; `ma`, `mb` and the other marks are unchanged |
-| `m<Space>` | Clear every highlighted line in this buffer |
-| `<leader><leader><Space>` | Clear search highlight |
-| `<leader><leader>ev` | Edit `init.lua` |
-| `<leader>aa` | Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents)) |
-| `<leader>as` | Send this file to the agent (Visual mode: the selected lines) |
-| `<leader>at` | Choose the agent: in tmux its pane, otherwise which agent `<leader>aa` runs |
-| `<leader>cg` | Toggle column guides (80/100/120) |
-| `<leader>db` | Conditional breakpoint |
-| `<leader>dr` | Debug REPL |
-| `<leader>du` | Debug UI toggle |
-| `<leader>e` | File explorer (neo-tree; closes itself when a file is opened) |
-| `<leader>f` | Format buffer |
-| `<leader>fb` | Buffers |
-| `<leader>fc` | Toggle cursor cross (cursorline + cursorcolumn) |
-| `<leader>ff` | Find files |
-| `<leader>fh` | Help tags |
-| `<leader>fo` | Recent files |
-| `<leader>gd` | Review uncommitted changes: every changed file in one tab (again: close) |
-| `<leader>gD` | Review a branch against its base (asks, e.g. `main...HEAD`; again: close) |
-| `<leader>gg` | Commit graph with its branch lines (again: close) |
-| `<leader>gl` | Commit history: commits listed below, the chosen one's diffs above (again: close) |
-| `<leader>gL` | Commit history of this file (again: close) |
+| `m]` | Next highlighted line (past the last, back to the first) |
+| `m[` | Previous highlighted line |
+| `m/` | List the highlighted lines in the location list |
+| `m<Space>` | Clear the highlighted lines in this buffer |
+
+### Lists
+
+| Key | Action |
+|:--|:--|
+| `<leader>xq` | Open or close the quickfix list: one for the whole editor (grep results, compiler errors) |
+| `<leader>xl` | Open or close the location list: one per window, for this file (`m/` fills one) |
+
+### Toggles
+
+| Key | Action |
+|:--|:--|
+| `<leader>tf` | Toggle format-on-save |
+| `<leader>tc` | Toggle column guides (80/100/120) |
+| `<leader>ti` | Toggle indent guides |
+| `<leader>tx` | Toggle cursor cross (line/column) |
+
+### Completion
+
+| Key | Action |
+|:--|:--|
+| `<CR>` (Insert) | Accept the selected completion item; with none selected, a plain newline |
+| `<Tab>` (Insert) | In a snippet: next field, even with the menu open ([`snippet_tab`](#settings)); otherwise: next item |
+| `<S-Tab>` (Insert) | In a snippet: previous field; otherwise: previous item |
+| `<Down>` (Insert) | Next item while the menu is open |
+| `<Up>` (Insert) | Previous item while the menu is open |
+| `<C-Space>` (Insert) | Open completion / toggle its documentation |
+| `<C-e>` (Insert) | Close the completion menu |
+| `<C-b>` (Insert) | Scroll the item's documentation up |
+| `<C-f>` (Insert) | Scroll the item's documentation down |
+| `<C-s>` (Insert) | Show or hide the parameters of the function being called (it also opens by itself after `(`) |
+
+### Git
+
+| Key | Action |
+|:--|:--|
+| `]c` | Next git change (in a diff window: the next difference, as in Neovim) |
+| `[c` | Previous git change (in a diff window: the previous difference) |
 | `<leader>hp` | Preview this git change (old and new lines) |
-| `<leader>hr` | Undo this git change (`u` brings it back) |
+| `<leader>hr` | Discard this git change: back to the last commit (`u` restores it) |
 | `<leader>hb` | Who changed this line, in which commit |
 | `<leader>hB` | Mark changes since the last push instead of the last commit (again: back) |
-| `<leader>ig` | Toggle indent guides |
-| `<leader>nf` | Generate a file header comment (neogen) |
-| `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
-| `<leader>o` | Outline (symbols) |
-| `<leader>ql` | Restore last session |
-| `<leader>qs` | Restore session for this directory |
-| `<leader>rg` | Live grep |
-| `<leader>tf` | Toggle format-on-save |
-| `<leader>u` | Undo tree (built into Neovim 0.12) |
+| `<leader>gd` | Review uncommitted changes: every changed file in one tab (again: close) |
+| `<leader>gD` | Review a branch against its base (asks, e.g. `main...HEAD`; again: close) |
+| `<leader>gl` | Commit history: commits listed below, the chosen one's diffs above (again: close) |
+| `<leader>gL` | Commit history of this file (toggle) |
+| `<leader>gg` | Commit graph with its branch lines (again: close) |
 
-### When a language server is attached
+### Running and debugging
 
 | Key | Action |
 |:--|:--|
-| `<C-]>` | Go to definition |
-| `gr` | References |
-| `gy` | Type definition (falls back to definition) |
-| `gI` | Implementation (falls back to definition) |
-| `K` | Hover documentation |
-| `[g` / `]g` | Previous / next diagnostic (also `[d` / `]d`) |
-| `gl` | Diagnostics of the current line |
-| `<leader>rn` | Rename symbol |
-| `<leader>ca` | Code action (Normal and Visual mode) |
-| `<leader>ch` | Switch between source and header (clangd) |
+| `<C-F5>` `<leader>r` | Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file |
+| `<F5>` | Debug: start or continue (fetches the adapter on first use) |
+| `<S-F5>` `<leader>dt` | Debug: stop |
+| `<F9>` `<leader>db` | Debug: toggle breakpoint |
+| `<leader>dB` | Debug: conditional breakpoint |
+| `<F10>` | Debug: step over |
+| `<F11>` | Debug: step into |
+| `<S-F11>` `<leader>do` | Debug: step out |
+| `<leader>dr` | Debug: REPL |
+| `<leader>du` | Debug: UI toggle |
 
-`gr`, `gy` and `gI` open a picker when there are several results and jump
-straight there when there is one.
+### AI agent
 
-### Insert, terminal and completion
+| Key | Action |
+|:--|:--|
+| `<leader>as` | Send this file to the agent |
+| `<leader>as` (Visual) | Send the selection to the agent |
+| `<leader>at` | Choose the agent: in tmux its pane, otherwise which agent `<leader>aa` runs |
+| `<leader>aa` | Agent terminal, outside tmux ([Working with AI agents](#working-with-ai-agents)) |
+| `<Esc>` (Terminal) | In the agent terminal: `<Esc>` goes to the agent |
+| `<C-q>` (Terminal) | In the agent terminal: leave Terminal mode |
 
-| Mode | Key | Action |
+### Sessions
+
+| Key | Action |
+|:--|:--|
+| `<leader>qs` | Restore session (this directory) |
+| `<leader>ql` | Restore last session |
+
+### Configuration and help
+
+| Key | Action |
+|:--|:--|
+| `<leader>le` | Edit init.lua |
+| `<leader>lh` | Search Neovim's and the plugins' help |
+| `<leader>lk` | Every key that is set, with what it does |
+| `<leader>lc` | Every command, to run one |
+| `<leader>ls` | Every kind of search fzf-lua has |
+
+### Start screen menu
+
+| Key | Action |
+|:--|:--|
+| `f` | Find file |
+| `r` | Recent files |
+| `g` | Grep text |
+| `s` | Restore session |
+| `e` | File explorer |
+| `c` | Edit config |
+| `d` | Doctor |
+| `u` | Plugins |
+| `q` | Quit |
+<!-- /keys:all -->
+
+**Function keys with Ctrl or Shift.** Some terminals send `<C-F5>` as
+`<F29>`, `<S-F5>` as `<F17>` and `<S-F11>` as `<F23>`; Longhand takes both.
+Where a terminal sends neither, or the desktop keeps the key for itself, use
+the `<leader>` key beside it in the table.
+
+**Arrow keys at the end of a line.** In Normal and Insert mode, `<Left>` at
+the start of a line goes to the end of the line above, and `<Right>` at the
+end of a line to the start of the next (Neovim's `whichwrap` option); `h` and
+`l` stay within the line.
+
+### Command line and snippets
+
+| Where | Key | Action |
 |:--|:--|:--|
-| Insert | `<Left>` at column 1 | Move to the end of the previous line |
-| Insert | `<Right>` at end of line | Move to the start of the next line |
-| Insert | `<CR>` | Accept the selected completion item; with none selected, a plain newline |
-| Insert | `<Tab>` / `<S-Tab>` | In a snippet: next / previous field, even with the menu open (pick items there with `<Up>` / `<Down>`); otherwise: next / previous item. A snippet ends once the cursor leaves it or you press `<Esc>` ([`snippet_tab`](#settings)) |
-| Insert | `<Up>` / `<Down>` | Previous / next item while the menu is open |
-| Insert | `<C-Space>` | Open completion / toggle documentation |
-| Insert | `<C-k>` | Toggle signature help |
-| Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
 | Command line | `<Tab>` / `<S-Tab>` | Complete: next / previous item, starting with the first |
 | Command line | `<C-e>` | Close the completion menu, keeping what you typed (`<Esc>` leaves the command line) |
 | Command line | `<Left>` / `<Right>` | While the menu is open: previous / next item (close it with `<C-e>` to move the cursor) |
-| Terminal | `<Esc>` | Back to Normal mode (inside the fuzzy finder, `<Esc>` closes it; in the agent terminal of `<leader>aa`, `<Esc>` goes to the agent and `<C-q>` returns) |
+| Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
 
 The sign column marks lines changed since the last commit: green `┃` added,
 blue `┃` changed, `_` lines deleted below. It follows your typing, before any
@@ -516,7 +670,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | Lists | `[q` / `]q` | Previous / next quickfix item (e.g. grep results) |
 | | `[b` / `]b` | Previous / next buffer |
 | Links | `gx` | Open the link under the cursor in the browser |
-| Finder (`<leader>ff`, `<leader>rg`, …) | `<C-v>` / `<C-s>` / `<C-t>` | Open in a vertical split / horizontal split / tab |
+| Finder (`<leader>ff`, `<leader>sg`, …) | `<C-v>` / `<C-s>` / `<C-t>` | Open in a vertical split / horizontal split / tab |
 | Review (`<leader>gd`, `<leader>gD`) | `<Tab>` / `<S-Tab>` | Next / previous changed file |
 | | `<C-l>` / `<C-h>` | From the file list into the diff, from one side to the other, and back |
 | | `<leader>e` / `<leader>b` | Back to the file list / hide or show it |
@@ -531,7 +685,7 @@ Oil, the file tree, `:Git` and which-key list all of theirs with `g?` or `?`.
 | | `<Tab>` / `<S-Tab>` | Next / previous file's diff |
 | | `<C-k>` / `<C-j>` | From the list into the diff above, and back (`<C-l>` / `<C-h>` between its sides) |
 | | `<leader>e` / `<leader>b` | Back to the list / hide or show it |
-| | `]c` / `[c`, `zl` / `zh` | Next / previous difference in the diff above (`]h` / `[h` work only in files on disk); scroll sideways |
+| | `]c` / `[c`, `zl` / `zh` | Next / previous difference in the diff above; scroll sideways |
 | `:Git` status window | `s` / `u` | Stage / unstage the file under the cursor |
 | | `=` / `dv` | Show the changes inline / side by side |
 | | `cc` | Commit |
@@ -567,13 +721,8 @@ to the tab it was opened from.
 
 ### Start screen
 
-`nvim` without a file shows the logo above and a one-key menu:
-
-```
-  f  Find file        r  Recent files     g  Grep text
-  s  Restore session  e  File explorer    c  Edit config
-  d  Doctor           u  Plugins          q  Quit
-```
+`nvim` without a file shows the logo above and a one-key menu
+([its keys](#start-screen-menu)).
 
 In a narrow window (a tmux pane, say) the menu takes two columns or one, and
 the logo is left out when it does not fit.
@@ -587,6 +736,130 @@ the computer your terminal runs on; pasting uses an internal cache. The
 terminal must support OSC 52, and tmux must let it through
 (`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
 terminal's own selection.
+
+---
+
+## Understanding and tidying code
+
+<p align="right"><a href="#quick-links">↑ Back to links</a></p>
+
+The keys for understanding code, by the question you have, and for tidying it.
+The examples are in C; the keys work the same in other languages whose
+language server answers the question. The `gr…` keys, `K`, `<C-]>`, `]d` /
+`[d` and `<C-w>d` are Neovim's own; Longhand shows the lists in the finder.
+
+### Before you start
+
+Most of these keys ask the language server. For C and C++ that is clangd,
+which needs a `compile_commands.json` to know how the files are built
+([how to make one](#compile_commandsjson-for-cc)). Without it, `<C-]>` falls
+back to a ctags `tags` file and the other keys say that no language server
+can answer. Other languages need their dependencies installed
+([what each needs](#when-the-language-server-cannot-find-your-code)). clangd indexes the project in the background (see
+[clangd's index](#clangds-index)): just after opening a large project,
+searches across it may be incomplete for a while.
+
+### What is this, and where is it defined
+
+| Key | Shows |
+|:--|:--|
+| `K` | The declaration and the comment above it, as written, in a floating window (press again to enter it, `q` to close). On a macro: what it expands to |
+| `<C-]>` | Jumps to the definition |
+| `grd` / `grD` | The definition / the declaration; a list when there are several |
+| `grt` | The definition of its type |
+| `gri` | The implementation |
+| `<leader>ch` | Switches between a source file and its header (clangd) |
+| `<C-s>` (Insert mode) | The parameters of the function being called, the one you are typing in bold and underlined (they also appear by themselves after `(`) |
+
+Comments in Doxygen style (`@brief`, `@param`, `@return`) are the usual
+choice: `K` shows them, `<leader>ng` writes them, and the doxygen tool turns
+them into documentation.
+
+### Getting back
+
+| Key | Goes |
+|:--|:--|
+| `<C-o>` / `<C-i>` | Back / forward through the places you jumped to (any jump: `<C-]>`, a search, a list) |
+| `<C-t>` | Back along the `<C-]>` jumps only |
+
+### Who uses it
+
+| Key | Lists |
+|:--|:--|
+| `grr` | Every reference to the symbol under the cursor |
+| `<leader>cc` | The places that call this function (who calls it) |
+| `<leader>cd` | The calls this function makes (what it calls) |
+| `<leader>cp` / `<leader>cs` | The parent classes / the subclasses of this class (C++) |
+| `<leader>ci` | The files that `#include` this file. No language server needed: it searches the current directory |
+
+The letters are cscope's: `c` callers, `d` called, `i` includes. Each opens
+the finder with a preview; `<CR>` jumps there, `<Esc>` closes it and leaves
+the cursor where it was. A single result is jumped to at once.
+
+### Finding things in the project
+
+| Key | Finds |
+|:--|:--|
+| `gW` | A function, type or variable by name, from the language server's index of the project (including the system headers it uses) |
+| `<leader>sg` | Text, as you type |
+| `<leader>sw` | The word under the cursor (Visual mode: the selected text) |
+| `<leader>ff` | A file by name |
+
+**Changing a name in many files.** When the language server can do it,
+`grn` renames the symbol everywhere it is used. For any other text:
+
+1. `<leader>sg` and type what to find. The text is a regular expression:
+   to find `add(`, type `add\(`.
+2. `alt-a` selects every match, then `alt-q` sends them to the quickfix
+   list (or pick some with `<Tab>` first, then `alt-q`).
+3. `:cdo s/add(/sum(/gc | update` changes each match, asking first (`y`
+   yes, `n` no, `a` all the rest, `q` stop), and saves each file. Here
+   `add(` needs no `\`: in Neovim's own patterns `(` is plain text. Leave out
+   the `c` to change them all without asking.
+4. To undo, `u` in each file, or review everything with `<leader>gd` first.
+
+`<leader>xq` opens or closes the quickfix list; `]q` / `[q` move through it.
+
+### The shape of a file
+
+`<leader>o` opens the outline in a side bar: the functions, types and
+variables of this file, following the cursor; choose one to jump there, press
+`<leader>o` again to close it. `gO` lists the same symbols in the finder, to
+jump to one and go on.
+
+### Problems and history
+
+| Key | Shows |
+|:--|:--|
+| `]d` / `[d` | The next / previous diagnostic (error or warning) |
+| `<C-w>d` | The diagnostics under the cursor |
+| `<leader>sd` | The diagnostics of every open buffer, in the finder |
+| `<leader>hb` | Who last changed this line, in which commit |
+| `<leader>gL` | The commits that changed this file |
+
+### Tidying
+
+| Key | Does |
+|:--|:--|
+| `<leader>cf` | Format the buffer with the language's formatter ([Formatting on save](#formatting-on-save)) |
+| `<leader>cw` | Remove trailing whitespace in the buffer (Visual mode: in the selected lines); `u` brings it back |
+
+These change only the layout. Keys that change the code itself are Neovim's:
+`grn` renames, `gra` offers the language server's code actions (a fix, an
+`#include`), `grx` runs a code lens.
+
+### Your own highlights
+
+While reading, `mm` highlights the line under the cursor, to come back to:
+
+| Key | Does |
+|:--|:--|
+| `mm` | Highlight this line; on a highlighted line, clear it |
+| `m]` / `m[` | Next / previous highlighted line; past the last, back to the first |
+| `m/` | List the highlighted lines in the location list; `<CR>` jumps, `<leader>xl` closes it |
+| `m<Space>` | Clear every highlighted line in this buffer |
+
+The highlights follow their lines as you edit and last until Neovim exits.
 
 ---
 
@@ -814,6 +1087,23 @@ language. `debug = false` in `SETTINGS` disables debugging.
   renaming and some refactors need a licence.
 - **basedpyright** runs with `typeCheckingMode = "standard"`.
 
+### When the language server cannot find your code
+
+A language server reads the project's own files to know what an import or
+`#include` refers to. When something it needs is missing, it reports errors in
+code that is correct: a header, a module or a package "not found", and every
+name from it unknown. What each needs:
+
+| Language | The server learns the project from | Typical error | What to do |
+|:--|:--|:--|:--|
+| C / C++ (clangd) | `compile_commands.json`, written by the build system | `'x.h' file not found`, `Unknown type name` | Create it once ([how](#compile_commandsjson-for-cc)) |
+| Python (basedpyright) | the Python it is given: `python.pythonPath` if set, else a `.venv` in the project root, else the `python` on `PATH` | `Import "requests" could not be resolved` | Create `.venv` in the project root and install the dependencies into it (`python3 -m venv .venv`, `uv venv`, Poetry, …), or activate a virtual environment before starting Nvim |
+| JavaScript / TypeScript (vtsls) | `package.json`, `tsconfig.json` / `jsconfig.json`, and the installed `node_modules/` | `Cannot find module 'react'` | Install the dependencies (`npm install`, or `pnpm` / `yarn` / `bun` as the lock file says) in each directory that has a `package.json`: a project with `frontend/` and `backend/` needs it in both |
+| Go, Rust, Java (gopls, rust-analyzer, jdtls) | `go.mod`, `Cargo.toml`, `pom.xml` / `build.gradle` | rarely | Nothing: the server fetches what it needs (jdtls takes a while on the first open) |
+
+After fixing it, `:lsp restart` (or restarting Nvim) makes the server read the
+project again.
+
 ### Adding a language
 
 Add one row to the `LANGS` table in `init.lua`. For example, Zig:
@@ -849,7 +1139,7 @@ someone else's project never turns into a diff of every line:
 
 The config file is looked for in the file's folder and every folder above it.
 The formatter then follows that file, not the editor's indentation settings.
-`<leader>f` formats the current file by hand at any time, with or without a config.
+`<leader>cf` formats the current file by hand at any time, with or without a config.
 
 ---
 
@@ -892,9 +1182,10 @@ The `SETTINGS` table near the top of `init.lua`:
 
 | Setting | Default | Meaning |
 |:--|:--|:--|
-| `leader` | `","` | Leader key |
+| `leader` | `" "` | Leader key: the space bar |
 | `format_on_save` | `true` | Initial state; toggle at runtime with `<leader>tf`. Applies only where the project has adopted the formatter ([Formatting on save](#formatting-on-save)) |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` / `<S-Tab>` move between fields even while the completion menu is open, and the snippet ends once the cursor leaves it or you return to Normal mode. `false`: they pick from the menu first, and a snippet stays active after you leave it |
+| `swapfile` | `true` | Keep swap files: unsaved changes survive a crash, and a warning when a file is open in two Nvims ([E325](#e325-attention-when-opening-a-file)). `false`: no swap files at all |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
@@ -903,6 +1194,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `agent_send` | `"location"` | What `<leader>as` sends: `"location"` (file and lines) or `"code"` (the lines too) |
 | `agent_cmd` | `""` | The command `<leader>aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
+| `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
 | `repo` | `smartcub/longhand` | The repository whose releases `:Longhand update` follows |
@@ -912,6 +1204,27 @@ The `SETTINGS` table near the top of `init.lua`:
 
 Changing a setting counts as an *unpinned change* until `:Longhand pin`. Do not edit
 the `LOCK` table by hand; `:Longhand pin` writes it.
+
+### Your own keys
+
+Every key in [Keymaps](#keymaps) belongs to an *action* with a name, such as
+`search.grep` for `<leader>sg`. The `KEYS` table in `init.lua`, just below
+`SETTINGS`, lists them all. To change a key, name the action in `keys`:
+
+```lua
+keys = {
+  ["search.grep"]  = "<leader>rg",             -- another key
+  ["window.left"]  = { "<C-h>", "<M-h>" },     -- two keys
+  ["file.oil"]     = false,                    -- no key at all
+},
+```
+
+An action you do not name keeps its key. Messages that mention a key, and
+which-key, show yours. At startup, Longhand warns about a name `KEYS` does
+not have, a value that is not a key, and two actions given the same key in the
+same mode and place (only one of them could work); `:Longhand doctor` lists
+your keys and these warnings. Write your keys here rather than editing
+`KEYS`: they then stay as they are through `:Longhand update`.
 
 ---
 
@@ -980,18 +1293,68 @@ Start with **`:Longhand doctor`**. Then:
 | A language tool's new version misbehaves | `:Longhand doctor` shows the installed version; `:MasonInstall name@version` installs an older one |
 | A finder key (`f`, `r`, `g`, `<C-p>` …) says “fzf could not be downloaded” | The finders need the `fzf` program. Check the network and press the key again, or install `fzf` with your package manager |
 | No syntax colours after a switch or update | Parsers are rebuilt for the new Neovim on the next start; this needs a C compiler. `:Longhand sync` retries |
+| C/C++: `'x.h' file not found` on a project header, then `Unknown type name` | clangd has no `compile_commands.json` and does not know the include directories ([`compile_commands.json`](#compile_commandsjson-for-cc)) |
+| `Cannot find module 'react'`, `Import "requests" could not be resolved` | The project's dependencies are not installed where the language server looks ([When the language server cannot find your code](#when-the-language-server-cannot-find-your-code)) |
 | No language server for C/C++ | clangd needs `compile_commands.json` (below). On Linux arm64 Mason has no clangd; the IDE offers `apt-get install clangd` |
 | `rust-analyzer` is “found” but does nothing | rustup's proxy exists without the component: `rustup component add rust-analyzer` |
 | Copy over SSH does not reach your laptop | The terminal must support OSC 52 ([Terminal](#terminal)) and tmux must let it through ([tmux](#tmux)). Tabby drops copies longer than about 750 bytes |
 | Colours look wrong in tmux (a grey background instead of dark blue) | tmux reduces colours to 256 unless told the terminal has more: the first two lines in [tmux](#tmux). `:Longhand doctor` checks this |
 | In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
+| `E325: ATTENTION` when opening a file | Its swap file holds unsaved changes, or its Nvim is on another host ([E325 ATTENTION](#e325-attention-when-opening-a-file)) |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
+
+### E325 ATTENTION when opening a file
+
+Neovim keeps a swap file for each file being edited: it warns when the same
+file is open in two Nvims, and it keeps your unsaved changes if Neovim or the
+terminal dies. Neovim deletes, without a word, a swap file whose Nvim has
+exited on this computer and which holds no unsaved change, and opens a file
+that a running Nvim has open with only a `W325` note. So when E325 does
+appear, there is usually something in it worth a look. One exception: a new
+file that was never saved, whose Nvim died, asks too (`modified: no`, the file
+"CANNOT BE FOUND"); press `D`. The full prompt appears however the file is
+opened: `:e`, `nvim file`, or Enter in the finder.
+
+- Read `modified:` and whether `(STILL RUNNING)` follows the process ID.
+- Unsaved changes you want: press `R` to recover them, then `:Longhand compare`
+  to see them against the file on disk; `:w!` keeps them, `:e!` drops them.
+  Neovim does not delete the swap file after recovering, so the prompt comes
+  back (`:e!` brings it at once): press `D`.
+- Changes you do not want: press `D` to delete the swap file.
+
+`swapfile = false` ([Settings](#settings)) turns swap files off, as many older
+configurations did: no prompt ever, but unsaved changes are lost in a crash and
+nothing warns when a file is open twice.
 
 ### `compile_commands.json` for C/C++
 
-- CMake: `cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON …` (`<F7>` does this for you)
-- Make: `bear -- make`
-- Meson / Ninja: produced by default in the build directory
+clangd does not read `CMakeLists.txt` or a `Makefile`. It learns how each file
+is compiled (its `-I` include directories, `-D` macros, language standard) from
+`compile_commands.json`, a list the build system writes. Without it, clangd
+guesses: it finds headers only next to the source file and in the system
+directories. A project that keeps its headers in `include/` then shows
+`'nvme.h' file not found` on the `#include`, and `Unknown type name` on every
+type from that header; the project still builds, only the editor is blind.
+
+clangd looks for the file in the directory of the source file and every
+directory above it, and in a `build/` subdirectory of each. A list in any other
+directory (`out/`, `cmake-build-debug/`) is not found: copy or link it to the
+project root.
+
+| Build system | How to get the list |
+|:--|:--|
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<C-F5>` runs the same before building |
+| Make | `bear -- make` ([Bear](https://github.com/rizsotto/Bear), from your package manager): it records the compiler calls of a real build |
+| Meson | Written by default in the build directory; link it to the root, or name that directory `build` |
+
+For CMake, `set(CMAKE_EXPORT_COMPILE_COMMANDS ON)` in `CMakeLists.txt` writes it
+on every configure, so nobody has to remember the flag. The list holds absolute
+paths of one machine: add `build/` (or `compile_commands.json`) to
+`.gitignore`.
+
+clangd reads the list when it starts. After creating it, run
+`:lsp restart clangd` (or restart Nvim); the errors go away without touching
+the code.
 
 With no server attached, `<C-]>` falls back to `ctags -R` output.
 
