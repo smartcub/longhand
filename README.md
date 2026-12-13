@@ -145,7 +145,7 @@ Keys come in families, one meaning each, so there are fewer to remember.
 | Windows | `<C-h>` Window left · `<C-j>` Window down · `<C-k>` Window up · `<C-l>` Window right |
 | Terminals | `<C-\>` (also Insert, Terminal) Toggle floating terminal |
 | Understanding and tidying code | `grr` References · `gW` Find a symbol in the project · `<leader>cc` Who calls this · `<leader>cd` What this calls · `<leader>cp` Parent classes · `<leader>cs` Child classes (subclasses) · `<leader>ci` Files that include this one · `<leader>o` Outline (symbols) · `<leader>cf` Format buffer · `<leader>cw` Remove trailing whitespace |
-| Editing | `<leader>u` Undo tree |
+| Editing | `<leader>u` Undo tree · `<leader>p` Paste from the yank history |
 | Your highlighted lines | `mm` Highlight this line, or clear it · `m]` Next highlighted line · `m[` Previous highlighted line · `m/` List the highlighted lines · `m<Space>` Clear the highlighted lines in this buffer |
 | Lists | `<leader>xq` Quickfix list (toggle) · `<leader>xl` Location list (toggle) |
 | Toggles | `<leader>tf` Toggle format-on-save |
@@ -263,11 +263,15 @@ change until `:Longhand pin`.
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
+| `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
+| `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
+| `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
+| `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
 Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
@@ -287,6 +291,8 @@ Start with `:Longhand doctor`.
 | A language is "partly ready" | `:Longhand doctor` lists what is missing; then `:Longhand install <lang>` |
 | C/C++: `'x.h' file not found`, `Unknown type name` | clangd needs `compile_commands.json`: CMake `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, then `:lsp restart` ([details](docs/reference.md#compile_commandsjson-for-cc)) |
 | `Cannot find module …`, `Import … could not be resolved` | Install the project's dependencies (`npm install`; a `.venv` for Python) ([details](docs/reference.md#when-the-language-server-cannot-find-your-code)) |
+| clangd suggests a wrong `#include`, or says it is older than 20 | Remove the system's clangd (`sudo apt remove clangd`) so Mason installs a current one ([details](docs/reference.md#troubleshooting)) |
+| Debugging runs to the end without stopping | Build with debug info: CMake `-DCMAKE_BUILD_TYPE=Debug` ([details](docs/reference.md#languages)) |
 | Python has no language server | `sudo apt install python3-venv`, then `:Longhand install python` |
 | Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
 | `E325: ATTENTION` when opening a file | Unsaved changes in its swap file: `R` recovers them, `D` drops them ([details](docs/reference.md#e325-attention-when-opening-a-file)) |

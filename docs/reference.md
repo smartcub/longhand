@@ -423,7 +423,7 @@ them and wait to see its keys.
 | `<leader>l` | the configuration, and help: init.lua, help, keys, commands |
 | `<leader>n` | doc comments (neogen) |
 | `<leader>q` | sessions |
-| `<leader>s` | search the project: text, the word under the cursor, diagnostics |
+| `<leader>s` | search the project: text, the word under the cursor, diagnostics, TODOs |
 | `<leader>t` | switching things on and off |
 | `<leader>x` | lists: quickfix and location list |
 | `m` | your highlighted lines |
@@ -456,6 +456,7 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<leader>/` | Fuzzy search the lines of this buffer |
 | `<leader>s/` | Fuzzy search the lines of every open buffer, unsaved changes included |
 | `<leader>sd` | The diagnostics (errors, warnings) of every open buffer |
+| `<leader>st` | List the TODO, FIXME, XXX, HACK, BUG, NOTE and WIP words in the files under the current directory |
 | `<leader>sr` | Resume the last search |
 | `<Esc>` | Clear search highlight |
 
@@ -512,7 +513,12 @@ in files tracked by git. Your own keys replace these through `keys` in
 |:--|:--|
 | `<leader>u` | Undo tree (built into Neovim 0.12) |
 | `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
-| `<leader>nf` | Generate a file header comment (neogen) |
+| `<leader>nf` | File header at the top: `filehdr` in C, C++ and assembly, neogen's elsewhere |
+| `p` (also Visual) | Paste after the cursor (Neovim's `p`, remembered for `[y` / `]y`) |
+| `P` (also Visual) | Paste before the cursor (Neovim's `P`, remembered for `[y` / `]y`) |
+| `[y` | Right after a paste: put the yank before it in its place (again: older still) |
+| `]y` | Right after a paste: put the yank after it in its place |
+| `<leader>p` | Pick from what you yanked and deleted, kept across sessions, and paste it |
 
 ### Your highlighted lines
 
@@ -539,6 +545,9 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<leader>tc` | Toggle column guides (80/100/120) |
 | `<leader>ti` | Toggle indent guides |
 | `<leader>tx` | Toggle cursor cross (line/column) |
+| `<leader>th` | Toggle inlay hints: parameter names and inferred types, from the language server |
+| `<leader>ts` | Toggle highlighting the symbol under the cursor where else it is used (reads and writes apart) |
+| `<leader>tt` | Toggle the enclosing function (and block) kept at the top of the window |
 
 ### Completion
 
@@ -646,7 +655,7 @@ end of a line to the start of the next (Neovim's `whichwrap` option); `h` and
 | Command line | `<Tab>` / `<S-Tab>` | Complete: next / previous item, starting with the first |
 | Command line | `<C-e>` | Close the completion menu, keeping what you typed (`<Esc>` leaves the command line) |
 | Command line | `<Left>` / `<Right>` | While the menu is open: previous / next item (close it with `<C-e>` to move the cursor) |
-| Insert | `filehdr` | Snippet: file header for C, C++ and assembly |
+| Insert | `filehdr` | Snippet: Doxygen file header for C, C++ and assembly; your own snippets too ([Your own snippets and doc comments](#your-own-snippets-and-doc-comments)) |
 
 The sign column marks lines changed since the last commit: green `┃` added,
 blue `┃` changed, `_` lines deleted below. It follows your typing, before any
@@ -737,6 +746,13 @@ terminal must support OSC 52, and tmux must let it through
 (`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
 terminal's own selection.
 
+**Yank history.** Everything you yank or delete is kept, across sessions.
+Right after `p` (or `P`), `[y` puts the yank before it in its place, again
+for older ones, and `]y` goes back to newer; one `u` undoes the whole paste.
+`<leader>p` lists the history, newest first, to pick one and paste it after
+the cursor. Text copied in another program joins the history when you come
+back to Nvim (where the terminal reports focus; in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
+
 ---
 
 ## Understanding and tidying code
@@ -796,6 +812,14 @@ The letters are cscope's: `c` callers, `d` called, `i` includes. Each opens
 the finder with a preview; `<CR>` jumps there, `<Esc>` closes it and leaves
 the cursor where it was. A single result is jumped to at once.
 
+Without a key: rest the cursor on a name, and the other places in this file
+that use it light up, as the language server sees them (the same variable,
+not the same word). Places that change it are orange, places that read it
+blue; moving on clears them. `<leader>ts` turns this off and on;
+`symbol_highlight = false` leaves it out. `<leader>th` shows inlay hints:
+parameter names at each call (`total(v: v, n: 3)`) and the types the
+compiler infers (`auto`).
+
 ### Finding things in the project
 
 | Key | Finds |
@@ -804,6 +828,15 @@ the cursor where it was. A single result is jumped to at once.
 | `<leader>sg` | Text, as you type |
 | `<leader>sw` | The word under the cursor (Visual mode: the selected text) |
 | `<leader>ff` | A file by name |
+| `<leader>st` | `TODO`, `FIXME`, `XXX`, `HACK`, `BUG`, `NOTE` and `WIP` |
+
+**TODO and FIXME.** In comments, these words stand out in colour, one colour
+for each kind: `TODO`, `WIP`; `NOTE`, `XXX`, `INFO`; `HACK`, `WARNING`,
+`FIX`; `FIXME`, `BUG`, `ERROR`. No colon is needed after the word. The
+colours come from Tree-sitter's `comment` parser, which arrives with the
+other parsers the first time a language is opened. `<leader>st` lists the
+words in the table across the project: whole words in capitals, in strings
+as well as comments (`TODO_COUNT` is not one). `todo = false` turns both off.
 
 **Changing a name in many files.** When the language server can do it,
 `grn` renames the symbol everywhere it is used. For any other text:
@@ -827,6 +860,16 @@ variables of this file, following the cursor; choose one to jump there, press
 `<leader>o` again to close it. `gO` lists the same symbols in the finder, to
 jump to one and go on.
 
+**Folding.** Folds follow the syntax, and a file opens with none closed: `zM`
+closes them all, so each function shrinks to one line; `zo` opens the one under
+the cursor, `zc` closes it, `zR` opens them all. Diff windows fold their own
+way, around the differences. `fold = false` leaves folding as Neovim has it.
+
+**Where am I.** Scrolling through a long function keeps its first line at
+the top of the window, with the loop or block you are in below it (three lines
+at most; the outermost go first). `<leader>tt` turns this off and on;
+`context = false` leaves it out.
+
 ### Problems and history
 
 | Key | Shows |
@@ -843,6 +886,10 @@ jump to one and go on.
 |:--|:--|
 | `<leader>cf` | Format the buffer with the language's formatter ([Formatting on save](#formatting-on-save)) |
 | `<leader>cw` | Remove trailing whitespace in the buffer (Visual mode: in the selected lines); `u` brings it back |
+
+Trailing whitespace shows as `·` (not while you type in Insert mode); Tabs
+stay invisible. `show_trailing = false` hides it. Saving turns Windows line
+endings into Unix ones ([Line endings](#line-endings)).
 
 These change only the layout. Keys that change the code itself are Neovim's:
 `grn` renames, `gra` offers the language server's code actions (a fix, an
@@ -1058,6 +1105,15 @@ missing.
 **Debug adapters** (codelldb, debugpy, delve) download on the first `<F5>` in a
 language. `debug = false` in `SETTINGS` disables debugging.
 
+**A program to debug needs debug info.** A C, C++ or Rust program built
+without it runs to its end without stopping at a breakpoint. Build it with
+`-g`; for CMake, configure with `-DCMAKE_BUILD_TYPE=Debug`, or put
+`set(CMAKE_BUILD_TYPE Debug)` in `CMakeLists.txt`. When the debugger could not
+set a breakpoint, Longhand says so once the program ends. Stepping past the end
+of `main` goes into the C library, which has no source: the debugger shows its
+machine code. `<F5>` lets the program finish; when the session ends, the window
+goes back to the file it showed when you pressed `<F5>`.
+
 | Language | Server | Formatter | Debug | Needs (layer ①/③) |
 |:--|:--|:--|:--|:--|
 | C / C++ / CUDA | clangd | clang-format | codelldb | Python (for Mason's clang-format, if you have no system one) |
@@ -1104,6 +1160,12 @@ name from it unknown. What each needs:
 After fixing it, `:lsp restart` (or restarting Nvim) makes the server read the
 project again.
 
+The first time a server reports a header, module or package it cannot find,
+Longhand says so in one line and points here; once per server and session.
+It goes by the server's error, not by the project's files, so a project laid
+out its own way is not flagged while its server is content. `project_hint =
+false` turns the line off.
+
 ### Adding a language
 
 Add one row to the `LANGS` table in `init.lua`. For example, Zig:
@@ -1141,6 +1203,19 @@ The config file is looked for in the file's folder and every folder above it.
 The formatter then follows that file, not the editor's indentation settings.
 `<leader>cf` formats the current file by hand at any time, with or without a config.
 
+### Line endings
+
+Neovim reads a file with Windows line endings (CRLF) as `fileformat=dos` (the
+statusline shows the Windows logo); a file with only some of them shows `^M` at
+those line ends. Opening one says that
+saving converts it; saving then writes Unix line endings (LF) and says so.
+Longhand leaves CRLF alone where it is wanted: on Windows, in `.bat` / `.cmd`
+files, and in projects that ask for it in `.editorconfig` (`end_of_line =
+crlf`) or `.gitattributes` (`eol=crlf`, or `-text`). `u` brings back the `^M`
+of a mixed file; a whole-CRLF file goes back with `:set ff=dos` and `:w`.
+`unix_eol = false` keeps every file's line endings. To stop CRLF at the source,
+put `* text=auto eol=lf` in the project's `.gitattributes`.
+
 ---
 
 ## Plugins
@@ -1149,9 +1224,9 @@ Pinned by the `LOCK`; a new release (`:Longhand update`) brings newer ones.
 
 | Area | Plugins |
 |:--|:--|
-| Look | NeoSolarized (dark), lualine, which-key, indent-blankline, rainbow-delimiters, nvim-web-devicons |
+| Look | NeoSolarized (dark), lualine, which-key, indent-blankline, rainbow-delimiters, nvim-web-devicons, nvim-treesitter-context |
 | Finding | fzf-lua, neo-tree, oil, outline |
-| Language | nvim-lspconfig, mason, nvim-treesitter, blink.cmp, LuaSnip, friendly-snippets, conform, neogen, nvim-autopairs, nvim-surround |
+| Language | nvim-lspconfig, mason, nvim-treesitter, blink.cmp, LuaSnip, friendly-snippets, conform, neogen, nvim-autopairs, nvim-surround, yanky |
 | Tools | toggleterm, vim-fugitive, gitsigns, diffview, vim-flog, persistence |
 | Debug | nvim-dap, nvim-dap-ui, nvim-nio |
 
@@ -1186,6 +1261,15 @@ The `SETTINGS` table near the top of `init.lua`:
 | `format_on_save` | `true` | Initial state; toggle at runtime with `<leader>tf`. Applies only where the project has adopted the formatter ([Formatting on save](#formatting-on-save)) |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` / `<S-Tab>` move between fields even while the completion menu is open, and the snippet ends once the cursor leaves it or you return to Normal mode. `false`: they pick from the menu first, and a snippet stays active after you leave it |
 | `swapfile` | `true` | Keep swap files: unsaved changes survive a crash, and a warning when a file is open in two Nvims ([E325](#e325-attention-when-opening-a-file)). `false`: no swap files at all |
+| `show_trailing` | `true` | Show trailing whitespace as `·` ([Tidying](#tidying)) |
+| `unix_eol` | `true` | Saving turns Windows line endings into Unix ones, except where CRLF is wanted ([Line endings](#line-endings)). `false`: line endings stay as they are |
+| `project_hint` | `true` | One line when a language server cannot find a header, module or package ([why](#when-the-language-server-cannot-find-your-code)) |
+| `symbol_highlight` | `true` | The symbol under the cursor, highlighted where else this file uses it; `<leader>ts` toggles ([Who uses it](#who-uses-it)) |
+| `inlay_hints` | `false` | Whether inlay hints are on at start; `<leader>th` toggles them either way |
+| `fold` | `true` | Folds follow the syntax; files open with none closed ([The shape of a file](#the-shape-of-a-file)) |
+| `context` | `true` | The enclosing function stays at the top of the window; `<leader>tt` toggles |
+| `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
+| `todo` | `true` | `TODO`, `FIXME` and the like stand out in comments; `<leader>st` lists them ([Finding things in the project](#finding-things-in-the-project)) |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
@@ -1195,6 +1279,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `agent_cmd` | `""` | The command `<leader>aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
+| `snippets`, `doc_templates` | `{}` | Your own snippets and doc comments ([below](#your-own-snippets-and-doc-comments)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
 | `repo` | `smartcub/longhand` | The repository whose releases `:Longhand update` follows |
@@ -1222,9 +1307,68 @@ keys = {
 An action you do not name keeps its key. Messages that mention a key, and
 which-key, show yours. At startup, Longhand warns about a name `KEYS` does
 not have, a value that is not a key, and two actions given the same key in the
-same mode and place (only one of them could work); `:Longhand doctor` lists
-your keys and these warnings. Write your keys here rather than editing
+same mode and place (only one of them could work). Such mistakes in
+`SETTINGS` found at startup (these, and a snippet that is not text) are listed
+together once Neovim has started, and wait for `Enter`; `:Longhand doctor`
+lists your keys and these warnings. Write your keys here rather than editing
 `KEYS`: they then stay as they are through `:Longhand update`.
+
+### Your own snippets and doc comments
+
+**Snippets.** `snippets` holds templates by filetype, each a list of lines (or
+one string), in the snippet syntax of VS Code and LSP: `$1`, `${1:default}`,
+`$0` where the cursor ends. Type the name in Insert mode and accept it from the
+completion menu; `<Tab>` moves between the fields.
+
+```lua
+snippets = {
+  c = {
+    sep = { "/* ${1:SECTION} ------------------------------------------ */" },
+  },
+  ["c,cpp"] = {
+    todo = { "/* TODO(${LH_AUTHOR}, ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}): $1 */" },
+  },
+},
+```
+
+A key may name several filetypes (`"c,cpp"`); C's snippets do not apply to C++
+unless the key names both. A name under one filetype wins over the same name
+under several. Variables: `${TM_FILENAME}`, `${CURRENT_YEAR}`, `${CURRENT_MONTH}`,
+`${CURRENT_DATE}` and the other VS Code ones, and `${LH_AUTHOR}` (git's
+`user.name`, else your login name). A snippet that is not text is reported at
+startup and left out.
+
+Longhand's own `filehdr` is a Doxygen file header for C, C++ and assembly
+(`;` comments for NASM and MASM): the file name, the date and the author fill
+in themselves, and `<Tab>` goes through the brief, the author, the version and
+the copyright. `<leader>nf` puts it at the top of the file (in other languages
+it is neogen's header). A `filehdr` of yours replaces it, for both. An `.asm`
+file is GNU as unless its first five lines say otherwise: `; asmsyntax=nasm`
+makes it NASM.
+
+**Doc comments.** `<leader>ng` writes a Doxygen comment for the function under
+the cursor (neogen). `doc_templates` gives a language your own layout, as lines
+of `{ item, text }`: item `nil` is a fixed line; `"parameter"`, `"return"`,
+`"tparam"` repeat the text for each one found, with `%s` as its name. This one
+brings back an older style:
+
+```lua
+doc_templates = {
+  c = {
+    { nil,         "/**" },
+    { nil,         " * @brief $1" },
+    { "parameter", " * @Param: %s $1" },
+    { "return",    " * @Return: $1" },
+    { nil,         " */" },
+  },
+},
+```
+
+As with the default, a function without parameters gets no parameter line, and
+one with nothing to list gets the fixed lines alone. Classes and types keep the
+default. Keep the standard `@param` / `@return` if doxygen should read the
+comments, or clangd show the parameters in `K`: `@Param:` is not a doxygen
+command.
 
 ---
 
@@ -1295,6 +1439,8 @@ Start with **`:Longhand doctor`**. Then:
 | No syntax colours after a switch or update | Parsers are rebuilt for the new Neovim on the next start; this needs a C compiler. `:Longhand sync` retries |
 | C/C++: `'x.h' file not found` on a project header, then `Unknown type name` | clangd has no `compile_commands.json` and does not know the include directories ([`compile_commands.json`](#compile_commandsjson-for-cc)) |
 | `Cannot find module 'react'`, `Import "requests" could not be resolved` | The project's dependencies are not installed where the language server looks ([When the language server cannot find your code](#when-the-language-server-cannot-find-your-code)) |
+| clangd offers a wrong `#include` fix (`<complex.h>` for `EXIT_SUCCESS`), or warns that it is older than 20 | clangd before 20 has such bugs. `:Longhand doctor` shows which one runs; remove the system's (`sudo apt remove clangd`) so Mason installs a current one, or install 20+ from apt.llvm.org. Check an `Include <…>` fix against the compiler's message before taking it |
+| Debugging runs to the end without stopping, then says a breakpoint was not set | The program has no debug info: build it with `-g` (CMake: `-DCMAKE_BUILD_TYPE=Debug`) ([Languages](#languages)) |
 | No language server for C/C++ | clangd needs `compile_commands.json` (below). On Linux arm64 Mason has no clangd; the IDE offers `apt-get install clangd` |
 | `rust-analyzer` is “found” but does nothing | rustup's proxy exists without the component: `rustup component add rust-analyzer` |
 | Copy over SSH does not reach your laptop | The terminal must support OSC 52 ([Terminal](#terminal)) and tmux must let it through ([tmux](#tmux)). Tabby drops copies longer than about 750 bytes |
