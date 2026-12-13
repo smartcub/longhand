@@ -3179,8 +3179,19 @@ local function lang_of(ft) return LANGS[FT_LANG[ft or ""] or ""] end
 -- TODO, FIXME and the like in comments: every language's injections hand
 -- its comments to the comment parser, so installing it is all it takes. Off,
 -- its highlights are emptied too, in case it was installed while on.
+-- The colours are Longhand's: NeoSolarized leaves these groups to Neovim's
+-- links (to diagnostics), which it draws as a bare undercurl, or not at all.
+-- Each kind gets TODO's look, a Solarized colour behind the word.
 if SETTINGS.todo then
   for _, L in pairs(LANGS) do table.insert(L.ts, "comment") end
+  local function todo_colours()
+    local fg = vim.o.background == "light" and "#fdf6e3" or "#002b36"
+    for kind, bg in pairs({ todo = "#b58900", note = "#268bd2", warning = "#cb4b16", error = "#dc322f" }) do
+      vim.api.nvim_set_hl(0, "@comment." .. kind, { fg = fg, bg = bg })
+    end
+  end
+  todo_colours()
+  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = todo_colours })
 else
   vim.treesitter.query.set("comment", "highlights", "")
 end
