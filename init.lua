@@ -176,6 +176,7 @@ local LOCK = {
     ["nvim-nio"] = { branch = "master", commit = "edcc181a875301dd21840189aa2f2f9ad69fc172" },
     ["nvim-surround"] = { branch = "main", commit = "8b47db616ef658b8fc27e61db2896aa2f40134de" },
     ["nvim-treesitter"] = { branch = "main", commit = "610734c5d3e59761d5f79318d120633374537fa5" },
+    ["nvim-treesitter-context"] = { branch = "master", commit = "67f432e59ebddc2a65535b81750cb68e73d11e01" },
     ["nvim-web-devicons"] = { branch = "master", commit = "ec309a0eaff6ea967e58c275996155ab5c16938d" },
     ["oil.nvim"] = { branch = "master", commit = "d3733d933833a0e59b813ecec99341527adf0c28" },
     ["outline.nvim"] = { branch = "main", commit = "03ce1482222dc2bf1f781559508301f05382936d" },
@@ -186,6 +187,7 @@ local LOCK = {
     ["vim-flog"] = { branch = "master", commit = "676198e8d43b3eef380b01aea2535826574fba28" },
     ["vim-fugitive"] = { branch = "master", commit = "3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0" },
     ["which-key.nvim"] = { branch = "main", commit = "3aab2147e74890957785941f0c1ad87d0a44c15a" },
+    ["yanky.nvim"] = { branch = "main", commit = "edcbe0f6d693b9e7860626094f886a2d79cfe63b" },
   },
 }
 -- @@LOCK END
@@ -202,6 +204,11 @@ local SETTINGS = {
   show_trailing   = true,    -- show trailing whitespace as · (<leader>cw removes it)
   unix_eol        = true,    -- saving turns Windows line endings (CRLF) into LF; false: kept
   project_hint    = true,    -- one line when a language server cannot find your project's headers or packages
+  symbol_highlight = true,   -- the symbol under the cursor, highlighted where else it is used; <leader>ts
+  inlay_hints     = false,   -- parameter names and types in the code, at start; <leader>th toggles
+  fold            = true,    -- folds follow the syntax (zM closes all, zo opens one); files open unfolded
+  context         = true,    -- the enclosing function stays at the top of the window; <leader>tt
+  yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
   debug           = true,    -- DAP support; adapters still download on first <F5>
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -367,6 +374,17 @@ local KEYS = {
       doc = "Generate a doc comment for the symbol under the cursor (neogen)" },
     { "edit.file_header", "n", "<leader>nf", "File header", family = "editing", scope = "plugin",
       doc = "File header at the top: `filehdr` in C, C++ and assembly, neogen's elsewhere" },
+    { "edit.paste_after", { "n", "x" }, "p", "Paste after", family = "editing", scope = "plugin", when = "yank_history",
+      doc = "Paste after the cursor (Neovim's `p`, remembered for `[y` / `]y`)" },
+    { "edit.paste_before", { "n", "x" }, "P", "Paste before", family = "editing", scope = "plugin", when = "yank_history",
+      doc = "Paste before the cursor (Neovim's `P`, remembered for `[y` / `]y`)" },
+    { "edit.yank_older", "n", "[y", "Paste the older yank instead", family = "editing", scope = "plugin",
+      when = "yank_history", doc = "Right after a paste: put the yank before it in its place (again: older still)" },
+    { "edit.yank_newer", "n", "]y", "Paste the newer yank instead", family = "editing", scope = "plugin",
+      when = "yank_history", doc = "Right after a paste: put the yank after it in its place" },
+    { "edit.yank_history", "n", "<leader>p", "Paste from the yank history", family = "editing",
+      scope = "plugin", when = "yank_history", readme = true,
+      doc = "Pick from what you yanked and deleted, kept across sessions, and paste it" },
     -- Your highlighted lines
     { "bookmark.toggle", "n", "mm", "Highlight this line, or clear it", family = "bookmarks", readme = true,
       doc = "Highlight this line; on a highlighted line, clear it. A highlight moves with its line as you edit and lasts until Neovim exits. Mark `m` gives way to it; `ma`, `mb` and the other marks are unchanged" },
@@ -388,6 +406,13 @@ local KEYS = {
     { "toggle.column_guides", "n", "<leader>tc", "Toggle column guides (80/100/120)", family = "toggles" },
     { "toggle.indent_guides", "n", "<leader>ti", "Toggle indent guides", family = "toggles", scope = "plugin" },
     { "toggle.cursor_cross", "n", "<leader>tx", "Toggle cursor cross (line/column)", family = "toggles" },
+    { "toggle.inlay_hints", "n", "<leader>th", "Toggle inlay hints", family = "toggles",
+      doc = "Toggle inlay hints: parameter names and inferred types, from the language server" },
+    { "toggle.symbol_highlight", "n", "<leader>ts", "Toggle symbol highlight", family = "toggles",
+      when = "symbol_highlight",
+      doc = "Toggle highlighting the symbol under the cursor where else it is used (reads and writes apart)" },
+    { "toggle.context", "n", "<leader>tt", "Toggle the context at the top", family = "toggles", scope = "plugin",
+      when = "context", doc = "Toggle the enclosing function (and block) kept at the top of the window" },
     -- Completion
     { "complete.accept", "i", "<CR>", "Accept", family = "completion", scope = "complete",
       doc = "Accept the selected completion item; with none selected, a plain newline" },
@@ -2312,13 +2337,15 @@ o.smartindent = true
 -- Assembly is GNU as ("asm") unless the file says otherwise in its first five
 -- lines, as Neovim reads it: "; asmsyntax=nasm" makes a NASM file. Neovim's own
 -- guesses beyond that (TI, VMS assemblers) are left out on purpose.
-local function asm_type(_, buf)
-  local head = " " .. table.concat(vim.api.nvim_buf_get_lines(buf, 0, 5, false), " "):lower() .. " "
-  return head:match("%sasmsyntax=(%w+)%s") or "asm"
+do
+  local function asm_type(_, buf)
+    local head = " " .. table.concat(vim.api.nvim_buf_get_lines(buf, 0, 5, false), " "):lower() .. " "
+    return head:match("%sasmsyntax=(%w+)%s") or "asm"
+  end
+  vim.filetype.add({
+    extension = { S = asm_type, s = asm_type, asm = asm_type, inc = asm_type, jsp = "jsp" },
+  })
 end
-vim.filetype.add({
-  extension = { S = asm_type, s = asm_type, asm = asm_type, inc = asm_type, jsp = "jsp" },
-})
 
 -- Legacy providers serve old remote plugins only. Switching them off keeps
 -- startup free of probes and :checkhealth free of noise.
@@ -2423,7 +2450,12 @@ local function lazy_keys(list)
   local out = {}
   for _, item in ipairs(list) do
     local a = assert(ACTION[item[1]], "no key action " .. item[1])
-    for _, k in ipairs(keys_of(item[1])) do out[#out + 1] = { k, item[2], mode = a[2], desc = a[4] } end
+    for _, k in ipairs(keys_of(item[1])) do
+      -- Named fields of the item (remap = true for a <Plug> key) pass through.
+      local spec = { k, item[2], mode = a[2], desc = a[4] }
+      for name, v in pairs(item) do if type(name) == "string" then spec[name] = v end end
+      out[#out + 1] = spec
+    end
   end
   return out
 end
@@ -3656,6 +3688,21 @@ local function ts_start(buf)
     -- 'indentexpr' is evaluated as Vimscript; v:lua.<expr> calls Lua from there.
     vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
   end
+  -- Folds that follow the syntax (zM closes them all, zo opens one, zR all),
+  -- open to start with. Set for this buffer in each window showing it
+  -- (vim.wo[0][0]), never globally: a diff window folds by itself and is left
+  -- alone. The folded line keeps Neovim's "+-- 12 lines: …": with foldtext ""
+  -- (the line in its colours) a window later put in diff mode would show its
+  -- folds unlike the other side's, as no event tells when diff mode begins.
+  if SETTINGS.fold then
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      vim.api.nvim_win_call(win, function()
+        if vim.wo.diff then return end
+        local wo = vim.wo[0][0]
+        wo.foldmethod, wo.foldexpr, wo.foldlevel = "expr", "v:lua.vim.treesitter.foldexpr()", 99
+      end)
+    end
+  end
 end
 
 -- Parsers from `langs` that nvim-treesitter offers but are not installed yet.
@@ -4036,12 +4083,11 @@ vim.lsp.config("emmet_language_server", {
 -- #include <complex.h> for EXIT_SUCCESS, 19 <cstdlib> in a C file. A clangd
 -- on PATH is used as found (yours takes precedence over Mason's), so this is
 -- only pointed out: once a session when it attaches, and in :Longhand doctor.
-local CLANGD_MIN = 20
-local function clangd_too_old(version_text)
+local CLANGD = { min = 20, warned = false }
+function CLANGD.too_old(version_text)
   local major = tonumber((version_text or ""):match("clangd version (%d+)"))
-  return major and major < CLANGD_MIN and major or nil
+  return major and major < CLANGD.min and major or nil
 end
-local clangd_warned = false
 
 -- A language server that cannot find a header, module or package usually
 -- means the project is not set up yet (compile_commands.json, dependencies,
@@ -4087,6 +4133,41 @@ end
 -- LspAttach fires each time a language server attaches to a buffer;
 -- ev.data.client_id says which server. Mappings made with buffer = buf exist
 -- in that buffer only, so they never shadow anything elsewhere.
+-- The symbol under the cursor, highlighted where else this file uses it: the
+-- server's answer (the same variable, not the same word), places that change
+-- it in another colour than places that read it. After the cursor rests
+-- (CursorHold), cleared as it moves; not in Insert mode. The colours are
+-- Solarized blue and orange, darkened to backgrounds as the highlighted lines'
+-- yellow is.
+local symbols = { on = SETTINGS.symbol_highlight }   -- group: its autocmds, when enabled
+if SETTINGS.symbol_highlight then
+  symbols.group = vim.api.nvim_create_augroup("longhand_symbols", { clear = true })
+  local function symbol_colours()
+    local light = vim.o.background == "light"
+    vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#dde9f2" or "#0e3a4f" })
+    vim.api.nvim_set_hl(0, "LspReferenceRead", { link = "LspReferenceText" })
+    vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#f6dccf" or "#4a2416" })
+  end
+  symbol_colours()
+  vim.api.nvim_create_autocmd("ColorScheme", { group = symbols.group, callback = symbol_colours })
+  bind("toggle.symbol_highlight", function()
+    symbols.on = not symbols.on
+    if not symbols.on then
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do vim.lsp.util.buf_clear_references(b) end
+    end
+    notify("Symbol highlight: " .. (symbols.on and "ON" or "OFF"))
+  end)
+end
+
+-- Inlay hints (parameter names, inferred types) for every buffer whose
+-- server has them; SETTINGS.inlay_hints is only how they start.
+if SETTINGS.inlay_hints then vim.lsp.inlay_hint.enable(true) end
+bind("toggle.inlay_hints", function()
+  local on = not vim.lsp.inlay_hint.is_enabled()
+  vim.lsp.inlay_hint.enable(on)
+  notify("Inlay hints: " .. (on and "ON" or "OFF"))
+end)
+
 vim.api.nvim_create_autocmd("LspAttach", {
   group = vim.api.nvim_create_augroup("longhand_lsp", { clear = true }),
   callback = function(ev)
@@ -4117,12 +4198,30 @@ vim.api.nvim_create_autocmd("LspAttach", {
     bmap("code.document_symbols", picker("lsp_document_symbols", vim.lsp.buf.document_symbol))
 
     local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if symbols.group and client and client:supports_method("textDocument/documentHighlight")
+      and #vim.api.nvim_get_autocmds({ group = symbols.group, buffer = buf }) == 0 then
+      -- Asked once per resting place: keys that do not move the cursor (a
+      -- command, <Esc>) end in another CursorHold, and highlights would pile up.
+      vim.api.nvim_create_autocmd("CursorHold", {
+        group = symbols.group, buffer = buf,
+        callback = function()
+          local at = table.concat(vim.api.nvim_win_get_cursor(0), ":")
+          if not symbols.on or vim.b[buf].lh_symbol_at == at then return end
+          vim.b[buf].lh_symbol_at = at
+          vim.lsp.buf.document_highlight()
+        end,
+      })
+      vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
+        group = symbols.group, buffer = buf,
+        callback = function() vim.b[buf].lh_symbol_at = nil; vim.lsp.buf.clear_references() end,
+      })
+    end
     if client and client.name == "clangd" then
-      local old = not clangd_warned and clangd_too_old((client.server_info or {}).version)
+      local old = not CLANGD.warned and CLANGD.too_old((client.server_info or {}).version)
       if old then
-        clangd_warned = true
+        CLANGD.warned = true
         notify(("clangd %d is older than %d and has known problems (wrong #include fixes, for one): see :Longhand doctor.")
-          :format(old, CLANGD_MIN), vim.log.levels.WARN)
+          :format(old, CLANGD.min), vim.log.levels.WARN)
       end
       bmap("code.source_header", function()
         -- client:request(method, params, handler, buf) sends one LSP request;
@@ -4334,7 +4433,9 @@ local DAP = {
   },
 }
 local dap_ready = {}
-local dap_home = {}   -- window -> the buffer it showed when <F5> started a session
+-- home: window -> the buffer it showed when <F5> started a session;
+-- ended: the session ids dap_end has handled (terminated and exited both come).
+local dap_state = { home = {}, ended = {} }
 
 -- The languages that have a debugger here, for the message below.
 local function debuggable()
@@ -4357,8 +4458,8 @@ local function dap_continue()
       return notify("Nothing to debug here: open a " .. debuggable() .. " file, then press "
         .. keytext("debug.continue") .. ".", vim.log.levels.WARN)
     end
-    dap_home = {}
-    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do dap_home[win] = vim.api.nvim_win_get_buf(win) end
+    dap_state.home = {}
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do dap_state.home[win] = vim.api.nvim_win_get_buf(win) end
   end
   if dap.session() or not id or dap_ready[id] then return dap.continue() end
   local spec = DAP[id]
@@ -4381,14 +4482,13 @@ end
 -- windows back to the file each showed when <F5> was pressed, and go. Then
 -- breakpoints the debugger could not set are counted: almost always a program
 -- built without debug info, which otherwise just runs to its end unstopped.
-local dap_ended = {}   -- session ids already handled (terminated and exited both come)
 local function dap_end(session)
-  if dap_ended[session.id] then return end
-  dap_ended[session.id] = true
+  if dap_state.ended[session.id] then return end
+  dap_state.ended[session.id] = true
   local function is_src(buf) return vim.api.nvim_buf_get_name(buf):find("^dap%-src://") ~= nil end
   for _, win in ipairs(vim.api.nvim_list_wins()) do
     if is_src(vim.api.nvim_win_get_buf(win)) then
-      local home = dap_home[win]
+      local home = dap_state.home[win]
       if not (home and vim.api.nvim_buf_is_valid(home)) then
         home = vim.api.nvim_win_call(win, function() return vim.fn.bufnr("#") end)
       end
@@ -4764,20 +4864,23 @@ end
 -- read it. NASM and MASM take ; comments (in GNU as, ; separates statements).
 -- ${LH_AUTHOR} is git's user.name, else $USER; the other variables are
 -- LuaSnip's own (the VS Code ones).
-local HEADER_LINES = { "@file      ${TM_FILENAME}", "@brief     ${1:what this file does}",
-  "@author    ${2:${LH_AUTHOR}}", "@version   ${3:0.1}",
-  "@date      ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}", "@copyright ${4:LICENSE}" }
-local function header(open, mid, close)
-  local lines = { open }
-  for _, l in ipairs(HEADER_LINES) do lines[#lines + 1] = mid .. l end
-  vim.list_extend(lines, { close, "", "$0" })
-  return lines
+local BUILTIN_SNIPPETS
+do
+  local fields = { "@file      ${TM_FILENAME}", "@brief     ${1:what this file does}",
+    "@author    ${2:${LH_AUTHOR}}", "@version   ${3:0.1}",
+    "@date      ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}", "@copyright ${4:LICENSE}" }
+  local function header(open, mid, close)
+    local lines = { open }
+    for _, l in ipairs(fields) do lines[#lines + 1] = mid .. l end
+    vim.list_extend(lines, { close, "", "$0" })
+    return lines
+  end
+  local slash_star, semicolon = header("/**", " * ", " */"), header(";", "; ", ";")
+  BUILTIN_SNIPPETS = {
+    c = { filehdr = slash_star }, cpp = { filehdr = slash_star }, asm = { filehdr = slash_star },
+    nasm = { filehdr = semicolon }, masm = { filehdr = semicolon },
+  }
 end
-local SLASH_STAR, SEMICOLON = header("/**", " * ", " */"), header(";", "; ", ";")
-local BUILTIN_SNIPPETS = {
-  c = { filehdr = SLASH_STAR }, cpp = { filehdr = SLASH_STAR }, asm = { filehdr = SLASH_STAR },
-  nasm = { filehdr = SEMICOLON }, masm = { filehdr = SEMICOLON },
-}
 local file_headers = {}   -- filetype -> its parsed filehdr, for <leader>nf
 
 -- SETTINGS.snippets on top of the built-in ones: a key may name several
@@ -4831,39 +4934,58 @@ local function file_header()
   require("luasnip").snip_expand(h.snip, { pos = { 0, 0 } })
 end
 
+-- <leader>p: what you yanked and deleted, newest first, in the finder; Enter
+-- pastes the chosen one after the cursor, as p would (and [y / ]y then work).
+local function yank_history()
+  local history = require("yanky.history").all()
+  if #history == 0 then return notify("Nothing yanked yet.") end
+  local lines = {}
+  for i, entry in ipairs(history) do lines[i] = i .. "\t" .. (entry.regcontents:gsub("\n", "↵")) end
+  with_fzf(function()
+    require("fzf-lua").fzf_exec(lines, {
+      prompt = "Yank history> ",
+      fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
+      actions = { ["default"] = function(selected)
+        local entry = selected[1] and history[tonumber(selected[1]:match("^%d+"))]
+        if entry then require("yanky.picker").actions.put("p", false)(entry) end
+      end },
+    })
+  end)
+end
+
 -- SETTINGS.doc_templates as neogen annotations. Each line is { item, text }:
 -- item nil is a fixed line, else a neogen item by its lower-case name
 -- ("parameter", "return", "tparam", …), its text repeated for each one found.
 -- As with neogen's doxygen: no parameters, no parameter lines; nothing at all
 -- to list, the fixed lines alone. Only functions use it: classes and types keep
 -- neogen's default.
-local function doc_annotation(ft, lines)
-  local items = {}
-  for name, value in pairs(require("neogen.types.template").item) do items[name:lower()] = value end
-  local func, bare = { type = { "func" } }, { no_results = true, type = { "func" } }
-  local out = {}
-  for _, l in ipairs(lines) do
-    local item = l[1] and items[l[1]]
-    if l[1] and not item then
-      notify(("SETTINGS.doc_templates: %s: no item %q (left out)"):format(ft, l[1]), vim.log.levels.WARN)
-    elseif item then
-      out[#out + 1] = { item, l[2], func }
-    else
-      out[#out + 1] = { nil, l[2], func }
-      out[#out + 1] = { nil, l[2], bare }
-    end
-  end
-  -- neogen's default lines for the other kinds of node (class, type, file),
-  -- with functions taken out of the kinds each applies to.
-  local default = require("neogen.configurations." .. ft).template
-  for _, l in ipairs(default[default.annotation_convention] or {}) do
-    local opts = vim.deepcopy(l[3] or {})
-    opts.type = vim.tbl_filter(function(k) return k ~= "func" end, opts.type or { "class", "type", "file" })
-    if #opts.type > 0 then out[#out + 1] = { l[1], l[2], opts } end
-  end
-  return out
-end
 local function neogen_languages()
+  local function doc_annotation(ft, lines)
+    local items = {}
+    for name, value in pairs(require("neogen.types.template").item) do items[name:lower()] = value end
+    local func, bare = { type = { "func" } }, { no_results = true, type = { "func" } }
+    local out = {}
+    for _, l in ipairs(lines) do
+      local item = l[1] and items[l[1]]
+      if l[1] and not item then
+        notify(("SETTINGS.doc_templates: %s: no item %q (left out)"):format(ft, l[1]), vim.log.levels.WARN)
+      elseif item then
+        out[#out + 1] = { item, l[2], func }
+      else
+        out[#out + 1] = { nil, l[2], func }
+        out[#out + 1] = { nil, l[2], bare }
+      end
+    end
+    -- neogen's default lines for the other kinds of node (class, type, file),
+    -- with functions taken out of the kinds each applies to.
+    local default = require("neogen.configurations." .. ft).template
+    for _, l in ipairs(default[default.annotation_convention] or {}) do
+      local opts = vim.deepcopy(l[3] or {})
+      opts.type = vim.tbl_filter(function(k) return k ~= "func" end, opts.type or { "class", "type", "file" })
+      if #opts.type > 0 then out[#out + 1] = { l[1], l[2], opts } end
+    end
+    return out
+  end
   local languages = {}
   for key, lines in pairs(SETTINGS.doc_templates) do
     for ft in key:gmatch("[^,%s]+") do
@@ -5036,6 +5158,31 @@ local plugins = {
       end
       return { spec = spec }
     end,
+  },
+  -- The enclosing function, loop or class stays at the top of the window as
+  -- you scroll through it: at most three lines, the outermost dropped first.
+  {
+    "nvim-treesitter/nvim-treesitter-context", enabled = SETTINGS.context, event = { "BufReadPost", "BufNewFile" },
+    opts = { max_lines = 3, multiline_threshold = 1, trim_scope = "outer" },
+    keys = lazy_keys({ { "toggle.context", function()
+      local tc = require("treesitter-context")
+      tc.toggle()
+      notify("Context at the top: " .. (tc.enabled() and "ON" or "OFF"))
+    end } }),
+  },
+  -- What you yank and delete is kept (across sessions, in ShaDa): right after a
+  -- paste, [y / ]y put the older / newer one in its place; <leader>p picks
+  -- one. The yank flash stays Longhand's own (TextYankPost); a paste flashes too.
+  {
+    "gbprod/yanky.nvim", enabled = SETTINGS.yank_history, event = "VeryLazy",
+    opts = { highlight = { on_yank = false, on_put = true, timer = 150 } },
+    keys = lazy_keys({
+      { "edit.paste_after", "<Plug>(YankyPutAfter)", remap = true },
+      { "edit.paste_before", "<Plug>(YankyPutBefore)", remap = true },
+      { "edit.yank_older", "<Plug>(YankyCycleForward)", remap = true },
+      { "edit.yank_newer", "<Plug>(YankyCycleBackward)", remap = true },
+      { "edit.yank_history", yank_history },
+    }),
   },
   {
     "lukas-reineke/indent-blankline.nvim", main = "ibl", event = { "BufReadPost", "BufNewFile" },
@@ -6806,10 +6953,10 @@ sub("doctor", function()
     end
     if id == "c" and exe("clangd") then
       local r = vim.system({ "clangd", "--version" }, { text = true }):wait()
-      local major = clangd_too_old(r.stdout)
+      local major = CLANGD.too_old(r.stdout)
       if major then
         add(("      ! clangd %d (%s) is older than %d and has known problems, such as wrong #include fixes.")
-          :format(major, source_of("clangd"), CLANGD_MIN))
+          :format(major, source_of("clangd"), CLANGD.min))
         add("        Remove it (sudo apt remove clangd, or your system's way) and reopen Nvim: Longhand")
         add("        then installs a current clangd through Mason. Or install clangd 20+ from apt.llvm.org.")
       end

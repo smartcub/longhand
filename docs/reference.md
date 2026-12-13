@@ -513,6 +513,11 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<leader>u` | Undo tree (built into Neovim 0.12) |
 | `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
 | `<leader>nf` | File header at the top: `filehdr` in C, C++ and assembly, neogen's elsewhere |
+| `p` (also Visual) | Paste after the cursor (Neovim's `p`, remembered for `[y` / `]y`) |
+| `P` (also Visual) | Paste before the cursor (Neovim's `P`, remembered for `[y` / `]y`) |
+| `[y` | Right after a paste: put the yank before it in its place (again: older still) |
+| `]y` | Right after a paste: put the yank after it in its place |
+| `<leader>p` | Pick from what you yanked and deleted, kept across sessions, and paste it |
 
 ### Your highlighted lines
 
@@ -539,6 +544,9 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<leader>tc` | Toggle column guides (80/100/120) |
 | `<leader>ti` | Toggle indent guides |
 | `<leader>tx` | Toggle cursor cross (line/column) |
+| `<leader>th` | Toggle inlay hints: parameter names and inferred types, from the language server |
+| `<leader>ts` | Toggle highlighting the symbol under the cursor where else it is used (reads and writes apart) |
+| `<leader>tt` | Toggle the enclosing function (and block) kept at the top of the window |
 
 ### Completion
 
@@ -737,6 +745,13 @@ terminal must support OSC 52, and tmux must let it through
 (`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
 terminal's own selection.
 
+**Yank history.** Everything you yank or delete is kept, across sessions.
+Right after `p` (or `P`), `[y` puts the yank before it in its place, again
+for older ones, and `]y` goes back to newer; one `u` undoes the whole paste.
+`<leader>p` lists the history, newest first, to pick one and paste it after
+the cursor. Text copied in another program joins the history when you come
+back to Nvim (where the terminal reports focus; in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
+
 ---
 
 ## Understanding and tidying code
@@ -796,6 +811,14 @@ The letters are cscope's: `c` callers, `d` called, `i` includes. Each opens
 the finder with a preview; `<CR>` jumps there, `<Esc>` closes it and leaves
 the cursor where it was. A single result is jumped to at once.
 
+Without a key: rest the cursor on a name, and the other places in this file
+that use it light up, as the language server sees them (the same variable,
+not the same word). Places that change it are orange, places that read it
+blue; moving on clears them. `<leader>ts` turns this off and on;
+`symbol_highlight = false` leaves it out. `<leader>th` shows inlay hints:
+parameter names at each call (`total(v: v, n: 3)`) and the types the
+compiler infers (`auto`).
+
 ### Finding things in the project
 
 | Key | Finds |
@@ -826,6 +849,16 @@ the cursor where it was. A single result is jumped to at once.
 variables of this file, following the cursor; choose one to jump there, press
 `<leader>o` again to close it. `gO` lists the same symbols in the finder, to
 jump to one and go on.
+
+**Folding.** Folds follow the syntax, and a file opens with none closed: `zM`
+closes them all, so each function shrinks to one line; `zo` opens the one under
+the cursor, `zc` closes it, `zR` opens them all. Diff windows fold their own
+way, around the differences. `fold = false` leaves folding as Neovim has it.
+
+**Where am I.** Scrolling through a long function keeps its first line at
+the top of the window, with the loop or block you are in below it (three lines
+at most; the outermost go first). `<leader>tt` turns this off and on;
+`context = false` leaves it out.
 
 ### Problems and history
 
@@ -1181,9 +1214,9 @@ Pinned by the `LOCK`; a new release (`:Longhand update`) brings newer ones.
 
 | Area | Plugins |
 |:--|:--|
-| Look | NeoSolarized (dark), lualine, which-key, indent-blankline, rainbow-delimiters, nvim-web-devicons |
+| Look | NeoSolarized (dark), lualine, which-key, indent-blankline, rainbow-delimiters, nvim-web-devicons, nvim-treesitter-context |
 | Finding | fzf-lua, neo-tree, oil, outline |
-| Language | nvim-lspconfig, mason, nvim-treesitter, blink.cmp, LuaSnip, friendly-snippets, conform, neogen, nvim-autopairs, nvim-surround |
+| Language | nvim-lspconfig, mason, nvim-treesitter, blink.cmp, LuaSnip, friendly-snippets, conform, neogen, nvim-autopairs, nvim-surround, yanky |
 | Tools | toggleterm, vim-fugitive, gitsigns, diffview, vim-flog, persistence |
 | Debug | nvim-dap, nvim-dap-ui, nvim-nio |
 
@@ -1221,6 +1254,11 @@ The `SETTINGS` table near the top of `init.lua`:
 | `show_trailing` | `true` | Show trailing whitespace as `·` ([Tidying](#tidying)) |
 | `unix_eol` | `true` | Saving turns Windows line endings into Unix ones, except where CRLF is wanted ([Line endings](#line-endings)). `false`: line endings stay as they are |
 | `project_hint` | `true` | One line when a language server cannot find a header, module or package ([why](#when-the-language-server-cannot-find-your-code)) |
+| `symbol_highlight` | `true` | The symbol under the cursor, highlighted where else this file uses it; `<leader>ts` toggles ([Who uses it](#who-uses-it)) |
+| `inlay_hints` | `false` | Whether inlay hints are on at start; `<leader>th` toggles them either way |
+| `fold` | `true` | Folds follow the syntax; files open with none closed ([The shape of a file](#the-shape-of-a-file)) |
+| `context` | `true` | The enclosing function stays at the top of the window; `<leader>tt` toggles |
+| `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
