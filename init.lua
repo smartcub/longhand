@@ -5663,12 +5663,20 @@ local plugins = {
     config = function()
       local dap, dapui = require("dap"), require("dapui")
       dapui.setup()
+      -- Close the panes, then run dap_end (section 11) once the windows are back
+      -- to normal. A stop (<S-F5>) closes the session as soon as the adapter
+      -- answers, so terminated/exited may never come: the last session ending
+      -- (on_session with no new one) does the same.
+      local function finish(session)
+        dapui.close()
+        vim.schedule(function() dap_end(session) end)
+      end
       dap.listeners.after.event_initialized.longhand = function() dapui.open() end
-      dap.listeners.before.event_terminated.longhand = function() dapui.close() end
-      dap.listeners.before.event_exited.longhand = function() dapui.close() end
-      -- dap_end (section 11), once the windows are back to normal.
-      dap.listeners.after.event_terminated.longhand = function(session) vim.schedule(function() dap_end(session) end) end
-      dap.listeners.after.event_exited.longhand = function(session) vim.schedule(function() dap_end(session) end) end
+      dap.listeners.before.event_terminated.longhand = finish
+      dap.listeners.before.event_exited.longhand = finish
+      dap.listeners.on_session.longhand = function(old, new)
+        if old and not new then finish(old) end
+      end
     end,
     keys = lazy_keys({
       { "debug.continue", dap_continue },
