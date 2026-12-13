@@ -4157,9 +4157,9 @@ if SETTINGS.symbol_highlight then
   symbols.group = vim.api.nvim_create_augroup("longhand_symbols", { clear = true })
   local function symbol_colours()
     local light = vim.o.background == "light"
-    vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#dde9f2" or "#0e3a4f" })
+    vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#c3d9ea" or "#266d8f" })
     vim.api.nvim_set_hl(0, "LspReferenceRead", { link = "LspReferenceText" })
-    vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#f6dccf" or "#4a2416" })
+    vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#eec3ab" or "#8a4420" })
   end
   symbol_colours()
   vim.api.nvim_create_autocmd("ColorScheme", { group = symbols.group, callback = symbol_colours })
