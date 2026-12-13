@@ -659,6 +659,30 @@ local function notify(msg, level)
   end)
 end
 
+-- A mistake in SETTINGS found while Neovim starts. A line said then is gone at
+-- the next message (the start screen, a language's tooling), so they wait for
+-- start-up to end and are said together, in a message long enough for Neovim
+-- to wait for <Enter>. Nothing waits during start-up itself, and without a UI
+-- each is one line of output, as any message.
+local settings_problem
+do
+  local problems = {}
+  settings_problem = function(msg)
+    if HEADLESS or vim.v.vim_did_enter == 1 then return notify(msg, vim.log.levels.WARN) end
+    problems[#problems + 1] = msg
+    if #problems > 1 then return end
+    -- A moment after VimEnter, so the messages start-up itself queues (a
+    -- language's tooling being prepared) come first rather than after.
+    vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = function()
+      vim.defer_fn(function()
+        local chunks = { { "Longhand: problems in SETTINGS (init.lua)", "WarningMsg" } }
+        for _, p in ipairs(problems) do chunks[#chunks + 1] = { "\n  " .. p } end
+        vim.api.nvim_echo(chunks, true, {})
+      end, 300)
+    end })
+  end
+end
+
 -- ============================================================================
 -- 3. Lifecycle — install, uninstall and generations
 -- ============================================================================
@@ -2507,7 +2531,7 @@ do
       end
     end
   end
-  for _, p in ipairs(KEY_PROBLEMS) do notify(p, vim.log.levels.WARN) end
+  for _, p in ipairs(KEY_PROBLEMS) do settings_problem(p) end
 end
 
 -- ============================================================================
@@ -4939,8 +4963,7 @@ local function add_snippets(ls)
         list[#list + 1] = snip
         if trig == "filehdr" then file_headers[ft] = { snip = snip, last = text:match("[^\n]*$") } end
       else
-        notify(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig),
-          vim.log.levels.WARN)
+        settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
       end
     end
     ls.add_snippets(ft, list)

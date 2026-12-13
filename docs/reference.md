@@ -1307,8 +1307,10 @@ keys = {
 An action you do not name keeps its key. Messages that mention a key, and
 which-key, show yours. At startup, Longhand warns about a name `KEYS` does
 not have, a value that is not a key, and two actions given the same key in the
-same mode and place (only one of them could work); `:Longhand doctor` lists
-your keys and these warnings. Write your keys here rather than editing
+same mode and place (only one of them could work). Such mistakes in
+`SETTINGS` found at startup (these, and a snippet that is not text) are listed
+together once Neovim has started, and wait for `Enter`; `:Longhand doctor`
+lists your keys and these warnings. Write your keys here rather than editing
 `KEYS`: they then stay as they are through `:Longhand update`.
 
 ### Your own snippets and doc comments
