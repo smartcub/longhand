@@ -263,11 +263,13 @@ change until `:Longhand pin`.
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
+| `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
+| `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
 Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
@@ -287,6 +289,8 @@ Start with `:Longhand doctor`.
 | A language is "partly ready" | `:Longhand doctor` lists what is missing; then `:Longhand install <lang>` |
 | C/C++: `'x.h' file not found`, `Unknown type name` | clangd needs `compile_commands.json`: CMake `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, then `:lsp restart` ([details](docs/reference.md#compile_commandsjson-for-cc)) |
 | `Cannot find module …`, `Import … could not be resolved` | Install the project's dependencies (`npm install`; a `.venv` for Python) ([details](docs/reference.md#when-the-language-server-cannot-find-your-code)) |
+| clangd suggests a wrong `#include`, or says it is older than 20 | Remove the system's clangd (`sudo apt remove clangd`) so Mason installs a current one ([details](docs/reference.md#troubleshooting)) |
+| Debugging runs to the end without stopping | Build with debug info: CMake `-DCMAKE_BUILD_TYPE=Debug` ([details](docs/reference.md#languages)) |
 | Python has no language server | `sudo apt install python3-venv`, then `:Longhand install python` |
 | Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
 | `E325: ATTENTION` when opening a file | Unsaved changes in its swap file: `R` recovers them, `D` drops them ([details](docs/reference.md#e325-attention-when-opening-a-file)) |
