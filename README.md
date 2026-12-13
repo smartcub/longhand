@@ -264,7 +264,7 @@ change until `:Longhand pin`.
 | `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
 | `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
-| `symbol_highlight`, `fold`, `context`, `yank_history` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p` |
+| `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
 | `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |

@@ -209,6 +209,7 @@ local SETTINGS = {
   fold            = true,    -- folds follow the syntax (zM closes all, zo opens one); files open unfolded
   context         = true,    -- the enclosing function stays at the top of the window; <leader>tt
   yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
+  todo            = true,    -- TODO, FIXME, NOTE… stand out in comments; <leader>st lists them
   debug           = true,    -- DAP support; adapters still download on first <F5>
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -288,7 +289,7 @@ local KEYS = {
     { "<leader>l", "config/help", doc = "the configuration, and help: init.lua, help, keys, commands" },
     { "<leader>n", "neogen docs", doc = "doc comments (neogen)" },
     { "<leader>q", "session", doc = "sessions" },
-    { "<leader>s", "search", { "n", "x" }, doc = "search the project: text, the word under the cursor, diagnostics" },
+    { "<leader>s", "search", { "n", "x" }, doc = "search the project: text, the word under the cursor, diagnostics, TODOs" },
     { "<leader>t", "toggle", doc = "switching things on and off" },
     { "<leader>x", "lists", doc = "lists: quickfix and location list" },
     { "m", "highlighted lines", doc = "your highlighted lines", which_key = false },
@@ -315,6 +316,8 @@ local KEYS = {
       doc = "Fuzzy search the lines of every open buffer, unsaved changes included" },
     { "search.diagnostics", "n", "<leader>sd", "Diagnostics", family = "search", readme = true, scope = "plugin",
       doc = "The diagnostics (errors, warnings) of every open buffer" },
+    { "search.todo", "n", "<leader>st", "TODO, FIXME… in the project", family = "search", scope = "plugin",
+      when = "todo", doc = "List the TODO, FIXME, XXX, HACK, BUG, NOTE and WIP words in the files under the current directory" },
     { "search.resume", "n", "<leader>sr", "Resume the last search", family = "search", scope = "plugin" },
     { "search.clear", "n", "<Esc>", "Clear search highlight", family = "search", readme = true },
     -- Buffers
@@ -2445,12 +2448,13 @@ local function bind(id, rhs, opts)
 end
 
 -- The `keys` of a lazy.nvim plugin spec: { { id, rhs }, … }. lazy.nvim
--- loads the plugin the first time one of them is pressed.
+-- loads the plugin the first time one of them is pressed. An action whose
+-- setting (`when`) is off gets no key.
 local function lazy_keys(list)
   local out = {}
   for _, item in ipairs(list) do
     local a = assert(ACTION[item[1]], "no key action " .. item[1])
-    for _, k in ipairs(keys_of(item[1])) do
+    for _, k in ipairs(a.when and not SETTINGS[a.when] and {} or keys_of(item[1])) do
       -- Named fields of the item (remap = true for a <Plug> key) pass through.
       local spec = { k, item[2], mode = a[2], desc = a[4] }
       for name, v in pairs(item) do if type(name) == "string" then spec[name] = v end end
@@ -3171,6 +3175,15 @@ for id, L in pairs(LANGS) do
   for _, ft in ipairs(L.ft) do FT_LANG[ft] = id end
 end
 local function lang_of(ft) return LANGS[FT_LANG[ft or ""] or ""] end
+
+-- TODO, FIXME and the like in comments: every language's injections hand
+-- its comments to the comment parser, so installing it is all it takes. Off,
+-- its highlights are emptied too, in case it was installed while on.
+if SETTINGS.todo then
+  for _, L in pairs(LANGS) do table.insert(L.ts, "comment") end
+else
+  vim.treesitter.query.set("comment", "highlights", "")
+end
 
 -- Indentation per language, applied after ftplugins (hence the schedule) and
 -- only when the project has not spoken through .editorconfig.
@@ -5249,6 +5262,13 @@ local plugins = {
       { "search.in_buffer", fzf_cmd("blines") },
       { "search.open_files", fzf_cmd("lines") },
       { "search.diagnostics", fzf_cmd("diagnostics_workspace") },
+      -- The same words as the comment parser marks, bar the ones code
+      -- often uses for other things (ERROR, TEST, INFO, FIX…).
+      { "search.todo", function()
+        with_fzf(function()
+          require("fzf-lua").grep({ regex = [[\b(TODO|FIXME|XXX|HACK|BUG|NOTE|WIP)\b]], prompt = "TODO> " })
+        end)
+      end },
       { "search.resume", fzf_cmd("resume") },
       { "config.help", fzf_cmd("helptags") },
       { "config.keymaps", fzf_cmd("keymaps") },

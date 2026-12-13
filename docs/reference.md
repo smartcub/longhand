@@ -423,7 +423,7 @@ them and wait to see its keys.
 | `<leader>l` | the configuration, and help: init.lua, help, keys, commands |
 | `<leader>n` | doc comments (neogen) |
 | `<leader>q` | sessions |
-| `<leader>s` | search the project: text, the word under the cursor, diagnostics |
+| `<leader>s` | search the project: text, the word under the cursor, diagnostics, TODOs |
 | `<leader>t` | switching things on and off |
 | `<leader>x` | lists: quickfix and location list |
 | `m` | your highlighted lines |
@@ -456,6 +456,7 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<leader>/` | Fuzzy search the lines of this buffer |
 | `<leader>s/` | Fuzzy search the lines of every open buffer, unsaved changes included |
 | `<leader>sd` | The diagnostics (errors, warnings) of every open buffer |
+| `<leader>st` | List the TODO, FIXME, XXX, HACK, BUG, NOTE and WIP words in the files under the current directory |
 | `<leader>sr` | Resume the last search |
 | `<Esc>` | Clear search highlight |
 
@@ -827,6 +828,15 @@ compiler infers (`auto`).
 | `<leader>sg` | Text, as you type |
 | `<leader>sw` | The word under the cursor (Visual mode: the selected text) |
 | `<leader>ff` | A file by name |
+| `<leader>st` | `TODO`, `FIXME`, `XXX`, `HACK`, `BUG`, `NOTE` and `WIP` |
+
+**TODO and FIXME.** In comments, these words stand out in colour, one colour
+for each kind: `TODO`, `WIP`; `NOTE`, `XXX`, `INFO`; `HACK`, `WARNING`,
+`FIX`; `FIXME`, `BUG`, `ERROR`. No colon is needed after the word. The
+colours come from Tree-sitter's `comment` parser, which arrives with the
+other parsers the first time a language is opened. `<leader>st` lists the
+words in the table across the project: whole words in capitals, in strings
+as well as comments (`TODO_COUNT` is not one). `todo = false` turns both off.
 
 **Changing a name in many files.** When the language server can do it,
 `grn` renames the symbol everywhere it is used. For any other text:
@@ -1259,6 +1269,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `fold` | `true` | Folds follow the syntax; files open with none closed ([The shape of a file](#the-shape-of-a-file)) |
 | `context` | `true` | The enclosing function stays at the top of the window; `<leader>tt` toggles |
 | `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
+| `todo` | `true` | `TODO`, `FIXME` and the like stand out in comments; `<leader>st` lists them ([Finding things in the project](#finding-things-in-the-project)) |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
