@@ -29,23 +29,35 @@
 --    * Never escalate privileges behind your back. A missing system package
 --      is named, its command shown, and nothing runs without your yes.
 --
---  Map of this file
---     0. LOCK ................ pinned versions, written by :Longhand pin
---     1. Settings ............ the few knobs worth turning
---     2. Platform ............ where we are and where things live
---     3. Lifecycle ........... install, uninstall, generations (no plugins)
+--  Map of this file                                      module
+--    0. LOCK ............. pinned versions (:Longhand pin)
+--    1. Settings ......... the knobs worth turning
+--   1a. Keys ............. every key Longhand sets, as data
+--    2. Platform ......... where we are, where things live
+--    3. Lifecycle ........ install, uninstall, generations
 --        ── script mode stops here; the editor starts below ──
---     4. Sandbox ............. private caches and PATH for this Neovim
---     5. Editor options ...... display, editing, indentation, clipboard
---     6. Habits .............. cursor cross, column guides, indentation, ...
---     7. Global keymaps ...... window moves, buffers, lists, whitespace
---     8. Language registry ... ONE table that describes every language
---     9. Provisioning ........ on-demand installers (Mason, runtimes, parsers)
---    10. LSP ................. native vim.lsp, keymaps on attach
---    11. Run & debug ......... <C-F5> runner, DAP on demand
---    12. Plugins ............. lazy.nvim specs
---    13. Dashboard ........... the hexagram start screen
---    14. Commands ............ :Longhand doctor, :Longhand update, :Longhand pin, :Longhand add, ...
+--    4. Sandbox .......... private caches and PATH
+--    5. Editor options ... display, editing, clipboard
+--   5a. Keys ............. binding the actions of 1a         keys
+--    6. Habits ........... cursor cross, guides, ...         habits
+--    7. Global keymaps ... windows, buffers, lists           keymaps
+--    8. Language registry  ONE table for every language      languages
+--    9. Provisioning ..... on-demand installers              provision
+--   10. LSP .............. native vim.lsp, keys on attach    lsp
+--   11. Run & debug ...... <C-F5> runner, DAP on demand      run
+--  11a. AI agent ......... send code to an agent             agent
+--  11b. Snippets ......... file header, your snippets        snippets
+--   12. Plugins .......... lazy.nvim specs                   plugins
+--   13. Dashboard ........ the hexagram start screen         dashboard
+--   14. Commands ......... :Longhand and its commands        commands
+--
+--  A section with a module runs inside package.preload["longhand.<module>"],
+--  and the require right after it runs it where it stands, so everything
+--  still happens in the order of this map. The names another section needs
+--  are returned and reached through the module (Keys.bind, Languages.LANGS);
+--  everything else stays local to it. The main chunk keeps the data above
+--  and the platform, far below Lua's limit of 200 local variables
+--  (tools/check.lua holds the count).
 --
 --  Reading the Lua: the Neovim API in one page
 --    A handful of Neovim calls appear again and again. Each is explained
@@ -2426,4833 +2438,4879 @@ end
 -- ============================================================================
 -- 5a. Keys — binding the actions of section 1a
 -- ============================================================================
--- Every key below is set through bind(id, …), lazy_keys(…) or blink_keys(…),
--- which look its keys up by action id: KEYS gives the defaults, and
--- SETTINGS.keys replaces them. Nothing else sets a key of Longhand's own.
-local ACTION = {}   -- action id -> its row in KEYS.actions
-for _, a in ipairs(KEYS.actions) do ACTION[a[1]] = a end
+package.preload["longhand.keys"] = function()
+  -- Every key below is set through bind(id, …), lazy_keys(…) or blink_keys(…),
+  -- which look its keys up by action id: KEYS gives the defaults, and
+  -- SETTINGS.keys replaces them. Nothing else sets a key of Longhand's own.
+  local ACTION = {}   -- action id -> its row in KEYS.actions
+  for _, a in ipairs(KEYS.actions) do ACTION[a[1]] = a end
 
-local function as_list(v) return type(v) == "table" and v or { v } end
+  local function as_list(v) return type(v) == "table" and v or { v } end
 
--- A value of SETTINGS.keys that names keys: false, a key, or a list of keys.
-local function valid_keys(v)
-  if v == false or type(v) == "string" then return true end
-  if type(v) ~= "table" then return false end
-  for _, k in ipairs(v) do if type(k) ~= "string" then return false end end
-  return true
-end
+  -- A value of SETTINGS.keys that names keys: false, a key, or a list of keys.
+  local function valid_keys(v)
+    if v == false or type(v) == "string" then return true end
+    if type(v) ~= "table" then return false end
+    for _, k in ipairs(v) do if type(k) ~= "string" then return false end end
+    return true
+  end
 
--- An action's keys after SETTINGS.keys: not named there keeps the row's;
--- false leaves it without a key; a key or a list of keys replaces them. A
--- value that is none of these keeps the row's (and is reported below).
-local function keys_of(id)
-  local a = assert(ACTION[id], "no key action " .. id)
-  local mine = SETTINGS.keys[id]
-  if mine == nil or not valid_keys(mine) then return as_list(a[3]) end
-  if mine == false then return {} end
-  return as_list(mine)
-end
+  -- An action's keys after SETTINGS.keys: not named there keeps the row's;
+  -- false leaves it without a key; a key or a list of keys replaces them. A
+  -- value that is none of these keeps the row's (and is reported below).
+  local function keys_of(id)
+    local a = assert(ACTION[id], "no key action " .. id)
+    local mine = SETTINGS.keys[id]
+    if mine == nil or not valid_keys(mine) then return as_list(a[3]) end
+    if mine == false then return {} end
+    return as_list(mine)
+  end
 
--- A key as the user types it, for messages: "<leader>aa" is "<Space>aa".
-local function typed(key)
-  return (key:gsub("<[Ll][Ee][Aa][Dd][Ee][Rr]>", function() return vim.fn.keytrans(SETTINGS.leader) end))
-end
--- An action's first key, typed: keytext("agent.terminal") is "<Space>aa".
-local function keytext(id)
-  local k = keys_of(id)[1]
-  return k and typed(k) or ("(no key for " .. id .. " in SETTINGS.keys)")
-end
+  -- A key as the user types it, for messages: "<leader>aa" is "<Space>aa".
+  local function typed(key)
+    return (key:gsub("<[Ll][Ee][Aa][Dd][Ee][Rr]>", function() return vim.fn.keytrans(SETTINGS.leader) end))
+  end
+  -- An action's first key, typed: keytext("agent.terminal") is "<Space>aa".
+  local function keytext(id)
+    local k = keys_of(id)[1]
+    return k and typed(k) or ("(no key for " .. id .. " in SETTINGS.keys)")
+  end
 
--- Map an action's keys to rhs. opts as for vim.keymap.set; the description
--- comes from the action unless opts gives one.
-local function bind(id, rhs, opts)
-  local a = assert(ACTION[id], "no key action " .. id)
-  opts = vim.tbl_extend("force", { desc = a[4] }, opts or {})
-  for _, k in ipairs(keys_of(id)) do vim.keymap.set(a[2], k, rhs, opts) end
-end
+  -- Map an action's keys to rhs. opts as for vim.keymap.set; the description
+  -- comes from the action unless opts gives one.
+  local function bind(id, rhs, opts)
+    local a = assert(ACTION[id], "no key action " .. id)
+    opts = vim.tbl_extend("force", { desc = a[4] }, opts or {})
+    for _, k in ipairs(keys_of(id)) do vim.keymap.set(a[2], k, rhs, opts) end
+  end
 
--- The `keys` of a lazy.nvim plugin spec: { { id, rhs }, … }. lazy.nvim
--- loads the plugin the first time one of them is pressed. An action whose
--- setting (`when`) is off gets no key.
-local function lazy_keys(list)
-  local out = {}
-  for _, item in ipairs(list) do
-    local a = assert(ACTION[item[1]], "no key action " .. item[1])
-    for _, k in ipairs(a.when and not SETTINGS[a.when] and {} or keys_of(item[1])) do
-      -- Named fields of the item (remap = true for a <Plug> key) pass through.
-      local spec = { k, item[2], mode = a[2], desc = a[4] }
-      for name, v in pairs(item) do if type(name) == "string" then spec[name] = v end end
-      out[#out + 1] = spec
+  -- The `keys` of a lazy.nvim plugin spec: { { id, rhs }, … }. lazy.nvim
+  -- loads the plugin the first time one of them is pressed. An action whose
+  -- setting (`when`) is off gets no key.
+  local function lazy_keys(list)
+    local out = {}
+    for _, item in ipairs(list) do
+      local a = assert(ACTION[item[1]], "no key action " .. item[1])
+      for _, k in ipairs(a.when and not SETTINGS[a.when] and {} or keys_of(item[1])) do
+        -- Named fields of the item (remap = true for a <Plug> key) pass through.
+        local spec = { k, item[2], mode = a[2], desc = a[4] }
+        for name, v in pairs(item) do if type(name) == "string" then spec[name] = v end end
+        out[#out + 1] = spec
+      end
     end
+    return out
   end
-  return out
-end
 
--- blink.cmp's keymap: { [id] = { blink actions } } becomes { [key] = … }.
-local function blink_keys(list)
-  local out = { preset = "none" }
-  for id, actions in pairs(list) do
-    for _, k in ipairs(keys_of(id)) do out[k] = actions end
-  end
-  return out
-end
-
--- SETTINGS.keys is checked once, at startup: an id KEYS does not have, a
--- value that is not a key, or two actions on one key in the same mode and
--- place, where only one of them can work. :Longhand doctor repeats it.
-local KEY_PROBLEMS = {}
-do
-  for id, v in pairs(SETTINGS.keys) do
-    if not ACTION[id] then
-      KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys: no action %q (the ids are in KEYS, section 1a)"):format(id)
-    elseif not valid_keys(v) then
-      KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys[%q]: a key, a list of keys, or false"):format(id)
+  -- blink.cmp's keymap: { [id] = { blink actions } } becomes { [key] = … }.
+  local function blink_keys(list)
+    local out = { preset = "none" }
+    for id, actions in pairs(list) do
+      for _, k in ipairs(keys_of(id)) do out[k] = actions end
     end
+    return out
   end
-  local seen = {}
-  for _, a in ipairs(KEYS.actions) do
-    -- Keys of the completion menu and of plugin options act everywhere, as
-    -- global ones do; clangd's keys sit in the same buffers as the LSP ones.
-    local place = a.scope or "global"
-    if place == "complete" or place == "plugin" then place = "global" end
-    if place == "clangd" then place = "lsp" end
-    if not a.when or SETTINGS[a.when] then
-      for _, k in ipairs(keys_of(a[1])) do
-        local norm = vim.fn.keytrans(vim.keycode(typed(k)))
-        for _, m in ipairs(as_list(a[2])) do
-          local slot = m .. " " .. place .. " " .. norm
-          if seen[slot] then
-            KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("%s (mode %s) is the key of both %s and %s: only one can work; change one in SETTINGS.keys")
-              :format(typed(k), m, seen[slot], a[1])
-          else
-            seen[slot] = a[1]
+
+  -- SETTINGS.keys is checked once, at startup: an id KEYS does not have, a
+  -- value that is not a key, or two actions on one key in the same mode and
+  -- place, where only one of them can work. :Longhand doctor repeats it.
+  local KEY_PROBLEMS = {}
+  do
+    for id, v in pairs(SETTINGS.keys) do
+      if not ACTION[id] then
+        KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys: no action %q (the ids are in KEYS, section 1a)"):format(id)
+      elseif not valid_keys(v) then
+        KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("SETTINGS.keys[%q]: a key, a list of keys, or false"):format(id)
+      end
+    end
+    local seen = {}
+    for _, a in ipairs(KEYS.actions) do
+      -- Keys of the completion menu and of plugin options act everywhere, as
+      -- global ones do; clangd's keys sit in the same buffers as the LSP ones.
+      local place = a.scope or "global"
+      if place == "complete" or place == "plugin" then place = "global" end
+      if place == "clangd" then place = "lsp" end
+      if not a.when or SETTINGS[a.when] then
+        for _, k in ipairs(keys_of(a[1])) do
+          local norm = vim.fn.keytrans(vim.keycode(typed(k)))
+          for _, m in ipairs(as_list(a[2])) do
+            local slot = m .. " " .. place .. " " .. norm
+            if seen[slot] then
+              KEY_PROBLEMS[#KEY_PROBLEMS + 1] = ("%s (mode %s) is the key of both %s and %s: only one can work; change one in SETTINGS.keys")
+                :format(typed(k), m, seen[slot], a[1])
+            else
+              seen[slot] = a[1]
+            end
           end
         end
       end
     end
+    for _, p in ipairs(KEY_PROBLEMS) do settings_problem(p) end
   end
-  for _, p in ipairs(KEY_PROBLEMS) do settings_problem(p) end
+  return { ACTION = ACTION, KEY_PROBLEMS = KEY_PROBLEMS, as_list = as_list, bind = bind, blink_keys = blink_keys, keys_of = keys_of, keytext = keytext, lazy_keys = lazy_keys, typed = typed }
 end
+local Keys = require("longhand.keys")
 
 -- ============================================================================
 -- 6. Habits
 -- ============================================================================
+package.preload["longhand.habits"] = function()
 
--- Cursor cross: cursorline + cursorcolumn in the active window only,
--- toggled with <leader>tx. Colours come from the colorscheme; if it forgets
--- CursorColumn, we borrow CursorLine's.
-vim.g.cursor_cross = true
-local NO_CROSS = { longhand = true, ["neo-tree"] = true, fzf = true, toggleterm = true, lazy = true, mason = true }
+  -- Cursor cross: cursorline + cursorcolumn in the active window only,
+  -- toggled with <leader>tx. Colours come from the colorscheme; if it forgets
+  -- CursorColumn, we borrow CursorLine's.
+  vim.g.cursor_cross = true
+  local NO_CROSS = { longhand = true, ["neo-tree"] = true, fzf = true, toggleterm = true, lazy = true, mason = true }
 
--- vim.wo[win] holds the options of one window; vim.bo[buf] those of one buffer.
-local function cross_apply(win, on)
-  if not vim.api.nvim_win_is_valid(win) then return end   -- the window may be closed already
-  local buf = vim.api.nvim_win_get_buf(win)
-  if on and (NO_CROSS[vim.bo[buf].filetype] or vim.bo[buf].buftype == "terminal") then on = false end
-  vim.wo[win].cursorline = on
-  vim.wo[win].cursorcolumn = on
-end
-
-local function cross_fix_hl()
-  -- nvim_get_hl(0, ...) reads a highlight group from the global namespace (0);
-  -- link = false follows links to the colours actually used.
-  local hl = vim.api.nvim_get_hl(0, { name = "CursorColumn", link = false })
-  if not (hl.bg or hl.ctermbg or hl.reverse or hl.underline) then
-    vim.api.nvim_set_hl(0, "CursorColumn", { link = "CursorLine" })
-  end
-end
-
--- One augroup for this section's autocmds (clear = true: never registered twice).
-local habits = vim.api.nvim_create_augroup("longhand_habits", { clear = true })
-vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = cross_fix_hl })
--- A list of events: the callback runs for each of them.
-vim.api.nvim_create_autocmd({ "VimEnter", "WinEnter", "BufWinEnter", "FileType" }, {
-  group = habits,
-  callback = function() cross_apply(vim.api.nvim_get_current_win(), vim.g.cursor_cross) end,
-})
-vim.api.nvim_create_autocmd("WinLeave", {
-  group = habits,
-  callback = function() cross_apply(vim.api.nvim_get_current_win(), false) end,
-})
--- A Normal-mode ("n") mapping whose right-hand side is a Lua function.
-bind("toggle.cursor_cross", function()
-  vim.g.cursor_cross = not vim.g.cursor_cross
-  cross_apply(vim.api.nvim_get_current_win(), vim.g.cursor_cross)
-end)
-
--- Column guides at 80/100/120: gentle fences against runaway lines.
-local function guides(on)
-  vim.g.column_guides = on
-  vim.opt.colorcolumn = on and "80,100,120" or ""
-end
-guides(true)
-local function guides_toggle() guides(not vim.g.column_guides) end
--- Commands without arguments: opts may be empty (nargs defaults to 0).
-vim.api.nvim_create_user_command("ColumnGuidesToggle", guides_toggle, {})
-vim.api.nvim_create_user_command("ColumnGuidesOn", function() guides(true) end, {})
-vim.api.nvim_create_user_command("ColumnGuidesOff", function() guides(false) end, {})
-bind("toggle.column_guides", guides_toggle)
-
--- Trailing whitespace shows as · in the windows of ordinary files (not in
--- terminals, file trees, finders or the start screen). Tabs stay invisible, so
--- a Makefile is not covered in marks. Insert mode hides the dots until it
--- ends: the spaces being typed would flicker in and out of view.
-if SETTINGS.show_trailing then
-  o.listchars = "tab:  ,trail:·,nbsp:␣"
-  local trailing = vim.api.nvim_create_augroup("longhand_trailing", { clear = true })
-  vim.api.nvim_create_autocmd({ "BufWinEnter", "FileType", "TermOpen" }, {
-    group = trailing,
-    callback = function() vim.wo.list = vim.bo.buftype == "" end,
-  })
-  vim.api.nvim_create_autocmd("InsertEnter", {
-    group = trailing, callback = function() vim.opt_local.listchars:remove("trail") end,
-  })
-  vim.api.nvim_create_autocmd("InsertLeave", {
-    group = trailing, callback = function() vim.cmd("setlocal listchars<") end,
-  })
-end
-
--- Saving turns Windows line endings (CRLF) into LF: whole-CRLF files (which
--- Neovim reads as fileformat=dos) and the stray ^M of mixed ones alike. Not on
--- Windows, nor where CRLF is wanted: .bat / .cmd files, and projects that ask
--- for it in .editorconfig (end_of_line = crlf) or .gitattributes (eol=crlf, or
--- -text). Opening such a file says what saving will do. u brings back the ^M
--- of a mixed file; a whole-CRLF file returns to CRLF with :set ff=dos and :w.
-if SETTINGS.unix_eol and not IS_WIN then
-  local eol = vim.api.nvim_create_augroup("longhand_eol", { clear = true })
-
-  local function has_crlf(buf)
-    return vim.bo[buf].fileformat == "dos"
-      or vim.api.nvim_buf_call(buf, function() return vim.fn.search([[\r$]], "nw") > 0 end)
+  -- vim.wo[win] holds the options of one window; vim.bo[buf] those of one buffer.
+  local function cross_apply(win, on)
+    if not vim.api.nvim_win_is_valid(win) then return end   -- the window may be closed already
+    local buf = vim.api.nvim_win_get_buf(win)
+    if on and (NO_CROSS[vim.bo[buf].filetype] or vim.bo[buf].buftype == "terminal") then on = false end
+    vim.wo[win].cursorline = on
+    vim.wo[win].cursorcolumn = on
   end
 
-  -- Whether this buffer keeps its CRLF. git is asked once per buffer, and
-  -- only for files that have CRLF at all.
-  local function keeps_crlf(buf)
-    local bo = vim.bo[buf]
-    if bo.buftype ~= "" or bo.binary or not bo.modifiable or bo.filetype == "dosbatch" then return true end
-    local ec = vim.b[buf].editorconfig
-    if type(ec) == "table" and ec.end_of_line == "crlf" then return true end
-    if vim.b[buf].lh_git_crlf == nil then
-      local file = vim.api.nvim_buf_get_name(buf)
-      local r = vim.system({ "git", "check-attr", "eol", "text", "--", vim.fs.basename(file) },
-        { cwd = vim.fs.dirname(file), text = true }):wait()
-      local out = r.code == 0 and r.stdout or ""
-      vim.b[buf].lh_git_crlf = out:find(": eol: crlf") ~= nil or out:find(": text: unset") ~= nil
+  local function cross_fix_hl()
+    -- nvim_get_hl(0, ...) reads a highlight group from the global namespace (0);
+    -- link = false follows links to the colours actually used.
+    local hl = vim.api.nvim_get_hl(0, { name = "CursorColumn", link = false })
+    if not (hl.bg or hl.ctermbg or hl.reverse or hl.underline) then
+      vim.api.nvim_set_hl(0, "CursorColumn", { link = "CursorLine" })
     end
-    return vim.b[buf].lh_git_crlf
   end
 
-  vim.api.nvim_create_autocmd("BufReadPost", {
-    group = eol,
-    callback = function(ev)
-      -- Scheduled: .editorconfig is read on the same event, after us.
-      vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(ev.buf) and has_crlf(ev.buf) and not keeps_crlf(ev.buf) then
-          notify("This file has Windows line endings (CRLF); saving converts them to LF (unix_eol = false keeps them).")
-        end
-      end)
-    end,
+  -- One augroup for this section's autocmds (clear = true: never registered twice).
+  local habits = vim.api.nvim_create_augroup("longhand_habits", { clear = true })
+  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = cross_fix_hl })
+  -- A list of events: the callback runs for each of them.
+  vim.api.nvim_create_autocmd({ "VimEnter", "WinEnter", "BufWinEnter", "FileType" }, {
+    group = habits,
+    callback = function() cross_apply(vim.api.nvim_get_current_win(), vim.g.cursor_cross) end,
   })
-  vim.api.nvim_create_autocmd("BufWritePre", {
-    group = eol,
-    callback = function(ev)
-      if not has_crlf(ev.buf) or keeps_crlf(ev.buf) then return end
-      vim.api.nvim_buf_call(ev.buf, function()   -- :wall saves buffers not on screen too
-        local view = vim.fn.winsaveview()
-        vim.cmd([[keepjumps keeppatterns silent! %s/\r$//e]])
-        vim.fn.winrestview(view)
-      end)
-      vim.bo[ev.buf].fileformat = "unix"
-      notify("Converted Windows line endings to LF.")
-    end,
+  vim.api.nvim_create_autocmd("WinLeave", {
+    group = habits,
+    callback = function() cross_apply(vim.api.nvim_get_current_win(), false) end,
   })
-end
+  -- A Normal-mode ("n") mapping whose right-hand side is a Lua function.
+  Keys.bind("toggle.cursor_cross", function()
+    vim.g.cursor_cross = not vim.g.cursor_cross
+    cross_apply(vim.api.nvim_get_current_win(), vim.g.cursor_cross)
+  end)
 
--- Return to the last cursor position when a file is reopened. Scheduled so
--- that the filetype is already known when we check the exclusions. Whatever
--- opened the file may already have placed the cursor (a jump to a definition,
--- a grep or quickfix result, `nvim +42 file`); that runs before this, so the
--- position is restored only while the cursor is still where every file opens,
--- at the very start. A file with no remembered position has '" at the start
--- too, and is left alone.
-local NO_RESTORE = { gitcommit = true, gitrebase = true, help = true, qf = true, ["neo-tree"] = true }
-vim.api.nvim_create_autocmd("BufReadPost", {
-  group = habits,
-  callback = function(ev)
-    vim.schedule(function()
-      if not vim.api.nvim_buf_is_valid(ev.buf) or vim.bo[ev.buf].buftype ~= "" then return end
-      if NO_RESTORE[vim.bo[ev.buf].filetype] then return end
-      if vim.api.nvim_get_current_buf() ~= ev.buf then return end
-      -- The '"' mark is where the cursor was when the buffer was last left;
-      -- Neovim keeps it across sessions in its shada file.
-      local cur = vim.api.nvim_win_get_cursor(0)
-      if cur[1] ~= 1 or cur[2] ~= 0 then return end
-      local mark = vim.api.nvim_buf_get_mark(ev.buf, '"')
-      if (mark[1] > 1 or mark[2] > 0) and mark[1] <= vim.api.nvim_buf_line_count(ev.buf) then
-        pcall(vim.api.nvim_win_set_cursor, 0, mark)
-      end
-    end)
-  end,
-})
-
--- Briefly highlight what was just yanked.
-vim.api.nvim_create_autocmd("TextYankPost", {
-  group = habits,
-  callback = function() vim.hl.on_yank({ timeout = 150 }) end,
-})
-
--- The parameter being typed, in the signature window that opens after "(":
--- bold and underlined, in its own syntax colour. blink links it to Search,
--- whose background that window does not show; what is left is dark text on
--- a dark background. Set before blink sets its default (blink does not
--- override a colour already set), and again for every colour scheme.
-local function signature_colour()
-  vim.api.nvim_set_hl(0, "BlinkCmpSignatureHelpActiveParameter", { bold = true, underline = true })
-end
-signature_colour()
-vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = signature_colour })
-
--- Highlighted lines, for this session: in Normal mode, mm highlights the line
--- under the cursor, or clears it if it is highlighted; m<Space> clears every
--- highlighted line in the buffer. A count is ignored. Each is an extmark, so
--- it follows its line as lines are added or deleted above it; deleting the
--- line hides it (invalidate), and undoing the deletion brings it back. mm takes
--- the place of mark m; ma, mb and the other marks are as they were.
-local line_marks = vim.api.nvim_create_namespace("longhand_line_marks")
-local function line_marks_colour()
-  -- Solarized's yellow, darkened to a background, as a changed line in a diff
-  -- is: plain to see, and not the cursor line's colour.
-  vim.api.nvim_set_hl(0, "LonghandLineMark", { bg = vim.o.background == "light" and "#f5e7b6" or "#3d3a00" })
-end
-line_marks_colour()
-vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
-bind("bookmark.toggle", function()
-  local row = vim.api.nvim_win_get_cursor(0)[1] - 1
-  local cleared = false
-  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, { row, 0 }, { row, -1 }, { details = true })) do
-    -- A hidden one (its line was deleted) is not a highlight: drop it.
-    if not m[4].invalid then cleared = true end
-    vim.api.nvim_buf_del_extmark(0, line_marks, m[1])
+  -- Column guides at 80/100/120: gentle fences against runaway lines.
+  local function guides(on)
+    vim.g.column_guides = on
+    vim.opt.colorcolumn = on and "80,100,120" or ""
   end
-  if not cleared then
-    vim.api.nvim_buf_set_extmark(0, line_marks, row, 0, {
-      line_hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
+  guides(true)
+  local function guides_toggle() guides(not vim.g.column_guides) end
+  -- Commands without arguments: opts may be empty (nargs defaults to 0).
+  vim.api.nvim_create_user_command("ColumnGuidesToggle", guides_toggle, {})
+  vim.api.nvim_create_user_command("ColumnGuidesOn", function() guides(true) end, {})
+  vim.api.nvim_create_user_command("ColumnGuidesOff", function() guides(false) end, {})
+  Keys.bind("toggle.column_guides", guides_toggle)
+
+  -- Trailing whitespace shows as · in the windows of ordinary files (not in
+  -- terminals, file trees, finders or the start screen). Tabs stay invisible, so
+  -- a Makefile is not covered in marks. Insert mode hides the dots until it
+  -- ends: the spaces being typed would flicker in and out of view.
+  if SETTINGS.show_trailing then
+    o.listchars = "tab:  ,trail:·,nbsp:␣"
+    local trailing = vim.api.nvim_create_augroup("longhand_trailing", { clear = true })
+    vim.api.nvim_create_autocmd({ "BufWinEnter", "FileType", "TermOpen" }, {
+      group = trailing,
+      callback = function() vim.wo.list = vim.bo.buftype == "" end,
+    })
+    vim.api.nvim_create_autocmd("InsertEnter", {
+      group = trailing, callback = function() vim.opt_local.listchars:remove("trail") end,
+    })
+    vim.api.nvim_create_autocmd("InsertLeave", {
+      group = trailing, callback = function() vim.cmd("setlocal listchars<") end,
     })
   end
-end)
-bind("bookmark.clear", function()
-  vim.api.nvim_buf_clear_namespace(0, line_marks, 0, -1)
-end)
 
--- The highlighted lines' numbers (1-based, in order), leaving out hidden ones.
-local function marked_lines()
-  local rows = {}
-  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, 0, -1, { details = true })) do
-    if not m[4].invalid then rows[#rows + 1] = m[2] + 1 end
-  end
-  return rows
-end
+  -- Saving turns Windows line endings (CRLF) into LF: whole-CRLF files (which
+  -- Neovim reads as fileformat=dos) and the stray ^M of mixed ones alike. Not on
+  -- Windows, nor where CRLF is wanted: .bat / .cmd files, and projects that ask
+  -- for it in .editorconfig (end_of_line = crlf) or .gitattributes (eol=crlf, or
+  -- -text). Opening such a file says what saving will do. u brings back the ^M
+  -- of a mixed file; a whole-CRLF file returns to CRLF with :set ff=dos and :w.
+  if SETTINGS.unix_eol and not IS_WIN then
+    local eol = vim.api.nvim_create_augroup("longhand_eol", { clear = true })
 
--- m] / m[: the next / previous highlighted line; past the last it goes round
--- to the first, as search does.
-local function to_marked(forward)
-  local rows = marked_lines()
-  if #rows == 0 then return notify("No highlighted lines in this buffer.") end
-  local here, target = vim.fn.line("."), nil
-  for i = forward and 1 or #rows, forward and #rows or 1, forward and 1 or -1 do
-    if (forward and rows[i] > here) or (not forward and rows[i] < here) then target = rows[i]; break end
-  end
-  if not target then
-    target = rows[forward and 1 or #rows]
-    notify(forward and "Wrapped to the first highlighted line." or "Wrapped to the last highlighted line.")
-  end
-  vim.cmd("normal! m'")   -- so <C-o> comes back
-  vim.api.nvim_win_set_cursor(0, { target, 0 })
-  vim.cmd("normal! ^")
-end
-bind("bookmark.next", function() to_marked(true) end)
-bind("bookmark.prev", function() to_marked(false) end)
-
--- m/: the highlighted lines in the location list (<leader>xl closes it).
-bind("bookmark.list", function()
-  local rows = marked_lines()
-  if #rows == 0 then return notify("No highlighted lines in this buffer.") end
-  local buf, items = vim.api.nvim_get_current_buf(), {}
-  for _, row in ipairs(rows) do
-    items[#items + 1] = { bufnr = buf, lnum = row, text = vim.fn.getline(row) }
-  end
-  vim.fn.setloclist(0, {}, " ", { title = "Highlighted lines", items = items })
-  vim.cmd.lopen()
-end)
-
--- Files another program changes (an AI agent, git, a formatter) show at once.
--- :checktime compares each loaded file's time on disk with the buffer's; it
--- runs every second, and also on entering Neovim or a buffer. A timer, not
--- the system's file watching: that misses changes on some file systems (WSL
--- on Windows drives, network shares). FileChangedShell decides instead of
--- Neovim's blocking prompt: an unchanged buffer is reloaded; one with unsaved
--- edits is kept, with a note on the two ways out. Neovim then records the new
--- time, so the note comes once per change on disk.
-vim.api.nvim_create_autocmd("FileChangedShell", {
-  group = habits,
-  callback = function(ev)
-    local name = vim.fn.fnamemodify(ev.file, ":~:.")
-    if vim.v.fcs_reason == "deleted" then
-      vim.v.fcs_choice = ""
-      notify(("%s was deleted on disk; the buffer keeps its text (:w writes it back)."):format(name),
-        vim.log.levels.WARN)
-    elseif vim.bo[ev.buf].modified then
-      vim.v.fcs_choice = ""
-      notify(("%s changed on disk and you have unsaved edits: :Longhand compare shows both; "
-        .. ":e! loads the disk version, :w! keeps yours."):format(name), vim.log.levels.WARN)
-    else
-      vim.v.fcs_choice = "reload"
+    local function has_crlf(buf)
+      return vim.bo[buf].fileformat == "dos"
+        or vim.api.nvim_buf_call(buf, function() return vim.fn.search([[\r$]], "nw") > 0 end)
     end
-  end,
-})
--- :Longhand compare: the file as it is on disk, read-only, on the left of
--- the buffer, both in diff mode, each window labelled in its winbar. Merge
--- with Neovim's own diff keys (]c [c to move, do to take the disk's version
--- of a change), then :w! (the file on disk is newer than the buffer, so a
--- plain :w asks first). The left side is a scratch buffer with no file
--- behind it, so nothing there can reach the disk; closing it ends the diff.
--- Again, from either side: closes it.
-local function compare_disk()
-  local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
-  if vim.b[buf].longhand_disk then return vim.api.nvim_buf_delete(buf, { force = true }) end
-  if vim.b[buf].longhand_compare and vim.api.nvim_buf_is_valid(vim.b[buf].longhand_compare) then
-    return vim.api.nvim_buf_delete(vim.b[buf].longhand_compare, { force = true })
+
+    -- Whether this buffer keeps its CRLF. git is asked once per buffer, and
+    -- only for files that have CRLF at all.
+    local function keeps_crlf(buf)
+      local bo = vim.bo[buf]
+      if bo.buftype ~= "" or bo.binary or not bo.modifiable or bo.filetype == "dosbatch" then return true end
+      local ec = vim.b[buf].editorconfig
+      if type(ec) == "table" and ec.end_of_line == "crlf" then return true end
+      if vim.b[buf].lh_git_crlf == nil then
+        local file = vim.api.nvim_buf_get_name(buf)
+        local r = vim.system({ "git", "check-attr", "eol", "text", "--", vim.fs.basename(file) },
+          { cwd = vim.fs.dirname(file), text = true }):wait()
+        local out = r.code == 0 and r.stdout or ""
+        vim.b[buf].lh_git_crlf = out:find(": eol: crlf") ~= nil or out:find(": text: unset") ~= nil
+      end
+      return vim.b[buf].lh_git_crlf
+    end
+
+    vim.api.nvim_create_autocmd("BufReadPost", {
+      group = eol,
+      callback = function(ev)
+        -- Scheduled: .editorconfig is read on the same event, after us.
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(ev.buf) and has_crlf(ev.buf) and not keeps_crlf(ev.buf) then
+            notify("This file has Windows line endings (CRLF); saving converts them to LF (unix_eol = false keeps them).")
+          end
+        end)
+      end,
+    })
+    vim.api.nvim_create_autocmd("BufWritePre", {
+      group = eol,
+      callback = function(ev)
+        if not has_crlf(ev.buf) or keeps_crlf(ev.buf) then return end
+        vim.api.nvim_buf_call(ev.buf, function()   -- :wall saves buffers not on screen too
+          local view = vim.fn.winsaveview()
+          vim.cmd([[keepjumps keeppatterns silent! %s/\r$//e]])
+          vim.fn.winrestview(view)
+        end)
+        vim.bo[ev.buf].fileformat = "unix"
+        notify("Converted Windows line endings to LF.")
+      end,
+    })
   end
-  local path = vim.api.nvim_buf_get_name(buf)
-  if vim.bo[buf].buftype ~= "" or path == "" or not uv.fs_stat(path) then
-    return notify("This buffer has no file on disk to compare with.", vim.log.levels.WARN)
-  end
-  local name = vim.fn.fnamemodify(path, ":~:.")
-  vim.cmd("leftabove vnew")
-  local disk, dwin = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
-  vim.bo[disk].buftype, vim.bo[disk].bufhidden, vim.bo[disk].swapfile = "nofile", "wipe", false
-  vim.api.nvim_buf_set_lines(disk, 0, -1, false, vim.fn.readfile(path))
-  vim.bo[disk].filetype, vim.bo[disk].modifiable = vim.bo[buf].filetype, false
-  vim.b[disk].longhand_disk = true
-  vim.wo[dwin].winbar = "%#DiffDelete# Disk %* " .. name .. " as it is now (read-only)"
-  local before = vim.wo[win].winbar
-  vim.wo[win].winbar = "%#DiffAdd# Your buffer %* " .. name .. " with your unsaved edits; :w! saves it"
-  vim.cmd("diffthis")
-  vim.api.nvim_win_call(win, function() vim.cmd("diffthis") end)
-  vim.b[buf].longhand_compare = disk
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    buffer = disk, once = true,
-    callback = function()
+
+  -- Return to the last cursor position when a file is reopened. Scheduled so
+  -- that the filetype is already known when we check the exclusions. Whatever
+  -- opened the file may already have placed the cursor (a jump to a definition,
+  -- a grep or quickfix result, `nvim +42 file`); that runs before this, so the
+  -- position is restored only while the cursor is still where every file opens,
+  -- at the very start. A file with no remembered position has '" at the start
+  -- too, and is left alone.
+  local NO_RESTORE = { gitcommit = true, gitrebase = true, help = true, qf = true, ["neo-tree"] = true }
+  vim.api.nvim_create_autocmd("BufReadPost", {
+    group = habits,
+    callback = function(ev)
       vim.schedule(function()
-        if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].longhand_compare = nil end
-        if vim.api.nvim_win_is_valid(win) then
-          vim.api.nvim_win_call(win, function() vim.cmd("diffoff") end)
-          vim.wo[win].winbar = before
+        if not vim.api.nvim_buf_is_valid(ev.buf) or vim.bo[ev.buf].buftype ~= "" then return end
+        if NO_RESTORE[vim.bo[ev.buf].filetype] then return end
+        if vim.api.nvim_get_current_buf() ~= ev.buf then return end
+        -- The '"' mark is where the cursor was when the buffer was last left;
+        -- Neovim keeps it across sessions in its shada file.
+        local cur = vim.api.nvim_win_get_cursor(0)
+        if cur[1] ~= 1 or cur[2] ~= 0 then return end
+        local mark = vim.api.nvim_buf_get_mark(ev.buf, '"')
+        if (mark[1] > 1 or mark[2] > 0) and mark[1] <= vim.api.nvim_buf_line_count(ev.buf) then
+          pcall(vim.api.nvim_win_set_cursor, 0, mark)
         end
       end)
     end,
   })
-  vim.api.nvim_set_current_win(win)
-end
 
-local function check_disk()
-  -- Not while a command line or the command-line window is being typed in.
-  if vim.fn.getcmdwintype() ~= "" or vim.api.nvim_get_mode().mode:find("^[cr]") then return end
-  pcall(vim.cmd, "silent! checktime")
+  -- Briefly highlight what was just yanked.
+  vim.api.nvim_create_autocmd("TextYankPost", {
+    group = habits,
+    callback = function() vim.hl.on_yank({ timeout = 150 }) end,
+  })
+
+  -- The parameter being typed, in the signature window that opens after "(":
+  -- bold and underlined, in its own syntax colour. blink links it to Search,
+  -- whose background that window does not show; what is left is dark text on
+  -- a dark background. Set before blink sets its default (blink does not
+  -- override a colour already set), and again for every colour scheme.
+  local function signature_colour()
+    vim.api.nvim_set_hl(0, "BlinkCmpSignatureHelpActiveParameter", { bold = true, underline = true })
+  end
+  signature_colour()
+  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = signature_colour })
+
+  -- Highlighted lines, for this session: in Normal mode, mm highlights the line
+  -- under the cursor, or clears it if it is highlighted; m<Space> clears every
+  -- highlighted line in the buffer. A count is ignored. Each is an extmark, so
+  -- it follows its line as lines are added or deleted above it; deleting the
+  -- line hides it (invalidate), and undoing the deletion brings it back. mm takes
+  -- the place of mark m; ma, mb and the other marks are as they were.
+  local line_marks = vim.api.nvim_create_namespace("longhand_line_marks")
+  local function line_marks_colour()
+    -- Solarized's yellow, darkened to a background, as a changed line in a diff
+    -- is: plain to see, and not the cursor line's colour.
+    vim.api.nvim_set_hl(0, "LonghandLineMark", { bg = vim.o.background == "light" and "#f5e7b6" or "#3d3a00" })
+  end
+  line_marks_colour()
+  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
+  Keys.bind("bookmark.toggle", function()
+    local row = vim.api.nvim_win_get_cursor(0)[1] - 1
+    local cleared = false
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, { row, 0 }, { row, -1 }, { details = true })) do
+      -- A hidden one (its line was deleted) is not a highlight: drop it.
+      if not m[4].invalid then cleared = true end
+      vim.api.nvim_buf_del_extmark(0, line_marks, m[1])
+    end
+    if not cleared then
+      vim.api.nvim_buf_set_extmark(0, line_marks, row, 0, {
+        line_hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
+      })
+    end
+  end)
+  Keys.bind("bookmark.clear", function()
+    vim.api.nvim_buf_clear_namespace(0, line_marks, 0, -1)
+  end)
+
+  -- The highlighted lines' numbers (1-based, in order), leaving out hidden ones.
+  local function marked_lines()
+    local rows = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(0, line_marks, 0, -1, { details = true })) do
+      if not m[4].invalid then rows[#rows + 1] = m[2] + 1 end
+    end
+    return rows
+  end
+
+  -- m] / m[: the next / previous highlighted line; past the last it goes round
+  -- to the first, as search does.
+  local function to_marked(forward)
+    local rows = marked_lines()
+    if #rows == 0 then return notify("No highlighted lines in this buffer.") end
+    local here, target = vim.fn.line("."), nil
+    for i = forward and 1 or #rows, forward and #rows or 1, forward and 1 or -1 do
+      if (forward and rows[i] > here) or (not forward and rows[i] < here) then target = rows[i]; break end
+    end
+    if not target then
+      target = rows[forward and 1 or #rows]
+      notify(forward and "Wrapped to the first highlighted line." or "Wrapped to the last highlighted line.")
+    end
+    vim.cmd("normal! m'")   -- so <C-o> comes back
+    vim.api.nvim_win_set_cursor(0, { target, 0 })
+    vim.cmd("normal! ^")
+  end
+  Keys.bind("bookmark.next", function() to_marked(true) end)
+  Keys.bind("bookmark.prev", function() to_marked(false) end)
+
+  -- m/: the highlighted lines in the location list (<leader>xl closes it).
+  Keys.bind("bookmark.list", function()
+    local rows = marked_lines()
+    if #rows == 0 then return notify("No highlighted lines in this buffer.") end
+    local buf, items = vim.api.nvim_get_current_buf(), {}
+    for _, row in ipairs(rows) do
+      items[#items + 1] = { bufnr = buf, lnum = row, text = vim.fn.getline(row) }
+    end
+    vim.fn.setloclist(0, {}, " ", { title = "Highlighted lines", items = items })
+    vim.cmd.lopen()
+  end)
+
+  -- Files another program changes (an AI agent, git, a formatter) show at once.
+  -- :checktime compares each loaded file's time on disk with the buffer's; it
+  -- runs every second, and also on entering Neovim or a buffer. A timer, not
+  -- the system's file watching: that misses changes on some file systems (WSL
+  -- on Windows drives, network shares). FileChangedShell decides instead of
+  -- Neovim's blocking prompt: an unchanged buffer is reloaded; one with unsaved
+  -- edits is kept, with a note on the two ways out. Neovim then records the new
+  -- time, so the note comes once per change on disk.
+  vim.api.nvim_create_autocmd("FileChangedShell", {
+    group = habits,
+    callback = function(ev)
+      local name = vim.fn.fnamemodify(ev.file, ":~:.")
+      if vim.v.fcs_reason == "deleted" then
+        vim.v.fcs_choice = ""
+        notify(("%s was deleted on disk; the buffer keeps its text (:w writes it back)."):format(name),
+          vim.log.levels.WARN)
+      elseif vim.bo[ev.buf].modified then
+        vim.v.fcs_choice = ""
+        notify(("%s changed on disk and you have unsaved edits: :Longhand compare shows both; "
+          .. ":e! loads the disk version, :w! keeps yours."):format(name), vim.log.levels.WARN)
+      else
+        vim.v.fcs_choice = "reload"
+      end
+    end,
+  })
+  -- :Longhand compare: the file as it is on disk, read-only, on the left of
+  -- the buffer, both in diff mode, each window labelled in its winbar. Merge
+  -- with Neovim's own diff keys (]c [c to move, do to take the disk's version
+  -- of a change), then :w! (the file on disk is newer than the buffer, so a
+  -- plain :w asks first). The left side is a scratch buffer with no file
+  -- behind it, so nothing there can reach the disk; closing it ends the diff.
+  -- Again, from either side: closes it.
+  local function compare_disk()
+    local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    if vim.b[buf].longhand_disk then return vim.api.nvim_buf_delete(buf, { force = true }) end
+    if vim.b[buf].longhand_compare and vim.api.nvim_buf_is_valid(vim.b[buf].longhand_compare) then
+      return vim.api.nvim_buf_delete(vim.b[buf].longhand_compare, { force = true })
+    end
+    local path = vim.api.nvim_buf_get_name(buf)
+    if vim.bo[buf].buftype ~= "" or path == "" or not uv.fs_stat(path) then
+      return notify("This buffer has no file on disk to compare with.", vim.log.levels.WARN)
+    end
+    local name = vim.fn.fnamemodify(path, ":~:.")
+    vim.cmd("leftabove vnew")
+    local disk, dwin = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    vim.bo[disk].buftype, vim.bo[disk].bufhidden, vim.bo[disk].swapfile = "nofile", "wipe", false
+    vim.api.nvim_buf_set_lines(disk, 0, -1, false, vim.fn.readfile(path))
+    vim.bo[disk].filetype, vim.bo[disk].modifiable = vim.bo[buf].filetype, false
+    vim.b[disk].longhand_disk = true
+    vim.wo[dwin].winbar = "%#DiffDelete# Disk %* " .. name .. " as it is now (read-only)"
+    local before = vim.wo[win].winbar
+    vim.wo[win].winbar = "%#DiffAdd# Your buffer %* " .. name .. " with your unsaved edits; :w! saves it"
+    vim.cmd("diffthis")
+    vim.api.nvim_win_call(win, function() vim.cmd("diffthis") end)
+    vim.b[buf].longhand_compare = disk
+    vim.api.nvim_create_autocmd("BufWipeout", {
+      buffer = disk, once = true,
+      callback = function()
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].longhand_compare = nil end
+          if vim.api.nvim_win_is_valid(win) then
+            vim.api.nvim_win_call(win, function() vim.cmd("diffoff") end)
+            vim.wo[win].winbar = before
+          end
+        end)
+      end,
+    })
+    vim.api.nvim_set_current_win(win)
+  end
+
+  local function check_disk()
+    -- Not while a command line or the command-line window is being typed in.
+    if vim.fn.getcmdwintype() ~= "" or vim.api.nvim_get_mode().mode:find("^[cr]") then return end
+    pcall(vim.cmd, "silent! checktime")
+  end
+  vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter" }, { group = habits, callback = check_disk })
+  if not HEADLESS then
+    uv.new_timer():start(1000, 1000, vim.schedule_wrap(check_disk))
+  end
+  return { habits = habits, compare_disk = compare_disk }
 end
-vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter" }, { group = habits, callback = check_disk })
-if not HEADLESS then
-  uv.new_timer():start(1000, 1000, vim.schedule_wrap(check_disk))
-end
+local Habits = require("longhand.habits")
 
 -- ============================================================================
 -- 7. Global keymaps
 -- ============================================================================
--- bind(id, rhs, opts) maps the keys of an action of KEYS (sections 1a, 5a);
--- map, vim.keymap.set itself, is left for the keys of Longhand's own windows
--- (a report's q, the start screen's menu letters, which come from KEYS too).
-local map = vim.keymap.set
+package.preload["longhand.keymaps"] = function()
+  -- bind(id, rhs, opts) maps the keys of an action of KEYS (sections 1a, 5a);
+  -- map, vim.keymap.set itself, is left for the keys of Longhand's own windows
+  -- (a report's q, the start screen's menu letters, which come from KEYS too).
+  local map = vim.keymap.set
 
--- Window navigation, with arrow fallbacks for terminals that mangle <C-h> or
--- swallow <C-l>. <BS> is deliberately left alone: in Normal mode it keeps
--- Vim's own meaning, one character back without touching the text.
-bind("window.left", "<C-w>h")
-bind("window.down", "<C-w>j")
-bind("window.up", "<C-w>k")
-bind("window.right", "<C-w>l")
-bind("window.left_alt", "<C-w>h")
-bind("window.right_alt", "<C-w>l")
+  -- Window navigation, with arrow fallbacks for terminals that mangle <C-h> or
+  -- swallow <C-l>. <BS> is deliberately left alone: in Normal mode it keeps
+  -- Vim's own meaning, one character back without touching the text.
+  Keys.bind("window.left", "<C-w>h")
+  Keys.bind("window.down", "<C-w>j")
+  Keys.bind("window.up", "<C-w>k")
+  Keys.bind("window.right", "<C-w>l")
+  Keys.bind("window.left_alt", "<C-w>h")
+  Keys.bind("window.right_alt", "<C-w>l")
 
--- <leader>bo: close the other buffers, except what closing could lose or
--- disturb: a buffer with unsaved changes, one on screen in any window of any
--- tab, and anything that is not a plain file (a terminal, the agent's).
-bind("buffer.close_others", function()
-  local cur, shown = vim.api.nvim_get_current_buf(), {}
-  for _, win in ipairs(vim.api.nvim_list_wins()) do shown[vim.api.nvim_win_get_buf(win)] = true end
-  local closed, unsaved, onscreen = 0, {}, {}
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if b ~= cur and vim.bo[b].buflisted and vim.bo[b].buftype == "" then
-      local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t")
-      if name == "" then name = "[No Name]" end
-      if vim.bo[b].modified then
-        unsaved[#unsaved + 1] = name
-      elseif shown[b] then
-        onscreen[#onscreen + 1] = name
-      elseif pcall(vim.cmd.bdelete, b) then
-        closed = closed + 1
+  -- <leader>bo: close the other buffers, except what closing could lose or
+  -- disturb: a buffer with unsaved changes, one on screen in any window of any
+  -- tab, and anything that is not a plain file (a terminal, the agent's).
+  Keys.bind("buffer.close_others", function()
+    local cur, shown = vim.api.nvim_get_current_buf(), {}
+    for _, win in ipairs(vim.api.nvim_list_wins()) do shown[vim.api.nvim_win_get_buf(win)] = true end
+    local closed, unsaved, onscreen = 0, {}, {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if b ~= cur and vim.bo[b].buflisted and vim.bo[b].buftype == "" then
+        local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(b), ":t")
+        if name == "" then name = "[No Name]" end
+        if vim.bo[b].modified then
+          unsaved[#unsaved + 1] = name
+        elseif shown[b] then
+          onscreen[#onscreen + 1] = name
+        elseif pcall(vim.cmd.bdelete, b) then
+          closed = closed + 1
+        end
       end
     end
-  end
-  local kept = {}
-  if #unsaved > 0 then kept[#kept + 1] = "unsaved: " .. table.concat(unsaved, ", ") end
-  if #onscreen > 0 then kept[#kept + 1] = "on screen: " .. table.concat(onscreen, ", ") end
-  if closed == 0 and #kept == 0 then return notify("No other buffers to close.") end
-  local msg = ("Closed %d buffer%s"):format(closed, closed == 1 and "" or "s")
-  if #kept > 0 then
-    msg = msg .. ("; kept %d (%s)"):format(#unsaved + #onscreen, table.concat(kept, "; "))
-  end
-  notify(msg .. ".")
-end)
+    local kept = {}
+    if #unsaved > 0 then kept[#kept + 1] = "unsaved: " .. table.concat(unsaved, ", ") end
+    if #onscreen > 0 then kept[#kept + 1] = "on screen: " .. table.concat(onscreen, ", ") end
+    if closed == 0 and #kept == 0 then return notify("No other buffers to close.") end
+    local msg = ("Closed %d buffer%s"):format(closed, closed == 1 and "" or "s")
+    if #kept > 0 then
+      msg = msg .. ("; kept %d (%s)"):format(#unsaved + #onscreen, table.concat(kept, "; "))
+    end
+    notify(msg .. ".")
+  end)
 
--- <leader>xq / <leader>xl: open or close the quickfix list (search results,
--- compiler errors) or this window's location list (m/ fills one).
-bind("list.quickfix", function()
-  if vim.fn.getqflist({ winid = 0 }).winid ~= 0 then return vim.cmd.cclose() end
-  if #vim.fn.getqflist() == 0 then return notify("The quickfix list is empty.") end
-  vim.cmd.copen()
-end)
-bind("list.location", function()
-  if vim.fn.getloclist(0, { winid = 0 }).winid ~= 0 then return vim.cmd.lclose() end
-  if #vim.fn.getloclist(0) == 0 then return notify("This window has no location list.") end
-  vim.cmd.lopen()
-end)
+  -- <leader>xq / <leader>xl: open or close the quickfix list (search results,
+  -- compiler errors) or this window's location list (m/ fills one).
+  Keys.bind("list.quickfix", function()
+    if vim.fn.getqflist({ winid = 0 }).winid ~= 0 then return vim.cmd.cclose() end
+    if #vim.fn.getqflist() == 0 then return notify("The quickfix list is empty.") end
+    vim.cmd.copen()
+  end)
+  Keys.bind("list.location", function()
+    if vim.fn.getloclist(0, { winid = 0 }).winid ~= 0 then return vim.cmd.lclose() end
+    if #vim.fn.getloclist(0) == 0 then return notify("This window has no location list.") end
+    vim.cmd.lopen()
+  end)
 
--- <leader>cw: remove trailing whitespace, in the whole buffer or (Visual
--- mode) the selected lines. One u brings it all back; the cursor and the
--- last search stay as they were. Never automatic: in someone else's file,
--- that would bury the real change under whitespace in the diff.
-local function trim_trailing(first, last)
-  local n = 0
-  for _, line in ipairs(vim.api.nvim_buf_get_lines(0, first - 1, last, false)) do
-    if line:find("[ \t]$") then n = n + 1 end
+  -- <leader>cw: remove trailing whitespace, in the whole buffer or (Visual
+  -- mode) the selected lines. One u brings it all back; the cursor and the
+  -- last search stay as they were. Never automatic: in someone else's file,
+  -- that would bury the real change under whitespace in the diff.
+  local function trim_trailing(first, last)
+    local n = 0
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(0, first - 1, last, false)) do
+      if line:find("[ \t]$") then n = n + 1 end
+    end
+    if n == 0 then return notify("No trailing whitespace.") end
+    if not vim.bo.modifiable then return notify("This buffer cannot be changed.", vim.log.levels.WARN) end
+    local view = vim.fn.winsaveview()
+    vim.cmd(("keepjumps keeppatterns %d,%ds/\\s\\+$//e"):format(first, last))
+    vim.fn.winrestview(view)
+    notify(("Trailing whitespace removed from %d line%s."):format(n, n == 1 and "" or "s"))
   end
-  if n == 0 then return notify("No trailing whitespace.") end
-  if not vim.bo.modifiable then return notify("This buffer cannot be changed.", vim.log.levels.WARN) end
-  local view = vim.fn.winsaveview()
-  vim.cmd(("keepjumps keeppatterns %d,%ds/\\s\\+$//e"):format(first, last))
-  vim.fn.winrestview(view)
-  notify(("Trailing whitespace removed from %d line%s."):format(n, n == 1 and "" or "s"))
+  Keys.bind("code.trim", function() trim_trailing(1, vim.fn.line("$")) end)
+  Keys.bind("code.trim_selection", function()
+    local a, b = vim.fn.line("v"), vim.fn.line(".")
+    vim.cmd("normal! \27")   -- leave Visual mode
+    trim_trailing(math.min(a, b), math.max(a, b))
+  end)
+
+  -- The config itself, and a quiet search highlight.
+  Keys.bind("config.edit", "<cmd>edit $MYVIMRC<CR>")
+  Keys.bind("search.clear", "<cmd>nohlsearch<CR>")
+
+  -- Terminal mode: <Esc> returns to Normal mode — except inside the fuzzy
+  -- finder, where <Esc> must keep its job of closing the picker.
+  -- <C-\><C-n> is the key sequence that leaves Terminal mode.
+  Keys.bind("terminal.normal", function()
+    return vim.bo.filetype == "fzf" and "<Esc>" or [[<C-\><C-n>]]
+  end, { expr = true })
+
+  -- <C-]> is Neovim's own: the language server's definition where one is
+  -- attached (its 'tagfunc'), else a ctags tags file. So are the gr… keys:
+  -- grn rename, gra code action, grx code lens; grr, gri, grt and gO are
+  -- set again in section 10 to show their lists in the fuzzy finder.
+  return { map = map }
 end
-bind("code.trim", function() trim_trailing(1, vim.fn.line("$")) end)
-bind("code.trim_selection", function()
-  local a, b = vim.fn.line("v"), vim.fn.line(".")
-  vim.cmd("normal! \27")   -- leave Visual mode
-  trim_trailing(math.min(a, b), math.max(a, b))
-end)
-
--- The config itself, and a quiet search highlight.
-bind("config.edit", "<cmd>edit $MYVIMRC<CR>")
-bind("search.clear", "<cmd>nohlsearch<CR>")
-
--- Terminal mode: <Esc> returns to Normal mode — except inside the fuzzy
--- finder, where <Esc> must keep its job of closing the picker.
--- <C-\><C-n> is the key sequence that leaves Terminal mode.
-bind("terminal.normal", function()
-  return vim.bo.filetype == "fzf" and "<Esc>" or [[<C-\><C-n>]]
-end, { expr = true })
-
--- <C-]> is Neovim's own: the language server's definition where one is
--- attached (its 'tagfunc'), else a ctags tags file. So are the gr… keys:
--- grn rename, gra code action, grx code lens; grr, gri, grt and gO are
--- set again in section 10 to show their lists in the fuzzy finder.
+local Keymaps = require("longhand.keymaps")
 
 -- ============================================================================
 -- 8. Language registry
 -- ============================================================================
--- One row per language. Adding a language means adding a row — nothing else.
---
---   ft       filetypes this row answers for
---   ts       Tree-sitter parsers to install (highlighting, indent, rainbow)
---   lsp      language-server configs to enable (names from nvim-lspconfig)
---   tools    executables to provide:
---              bin    = executable name looked up on PATH
---              mason  = Mason package that provides it when PATH does not
---              server = the LSP config this binary powers (enabled once present)
---              needs  = runtime the installer needs: node | python | go | cargo | php
---              probe  = optional function proving the binary truly works
---              apt    = Debian package to offer when Mason has no build for this machine
---   format   conform.nvim formatters per filetype (first match wins with stop = true)
---   dap      debug adapter key (see section 11)
---   indent   { width = n, tabs = bool }  — defaults to 2 spaces
---   jdk      true when the language server needs a JDK 21+ runtime
-local NODE, PY, GO, CARGO, PHP = "node", "python", "go", "cargo", "php"
+package.preload["longhand.languages"] = function()
+  -- One row per language. Adding a language means adding a row — nothing else.
+  --
+  --   ft       filetypes this row answers for
+  --   ts       Tree-sitter parsers to install (highlighting, indent, rainbow)
+  --   lsp      language-server configs to enable (names from nvim-lspconfig)
+  --   tools    executables to provide:
+  --              bin    = executable name looked up on PATH
+  --              mason  = Mason package that provides it when PATH does not
+  --              server = the LSP config this binary powers (enabled once present)
+  --              needs  = runtime the installer needs: node | python | go | cargo | php
+  --              probe  = optional function proving the binary truly works
+  --              apt    = Debian package to offer when Mason has no build for this machine
+  --   format   conform.nvim formatters per filetype (first match wins with stop = true)
+  --   dap      debug adapter key (see section 11)
+  --   indent   { width = n, tabs = bool }  — defaults to 2 spaces
+  --   jdk      true when the language server needs a JDK 21+ runtime
+  local NODE, PY, GO, CARGO, PHP = "node", "python", "go", "cargo", "php"
 
-local PRETTIER = { bin = "prettier", mason = "prettier", needs = NODE }
+  local PRETTIER = { bin = "prettier", mason = "prettier", needs = NODE }
 
-local LANGS = {
-  c = {
-    label = "C/C++", ft = { "c", "cpp", "objc", "objcpp", "cuda" }, ts = { "c", "cpp", "cuda" },
-    lsp = { "clangd" },
-    tools = {
-      { bin = "clangd", mason = "clangd", server = "clangd", apt = "clangd" },
-      { bin = "clang-format", mason = "clang-format", needs = PY, apt = "clang-format" },
+  local LANGS = {
+    c = {
+      label = "C/C++", ft = { "c", "cpp", "objc", "objcpp", "cuda" }, ts = { "c", "cpp", "cuda" },
+      lsp = { "clangd" },
+      tools = {
+        { bin = "clangd", mason = "clangd", server = "clangd", apt = "clangd" },
+        { bin = "clang-format", mason = "clang-format", needs = PY, apt = "clang-format" },
+      },
+      format = { c = { "clang_format" }, cpp = { "clang_format" }, cuda = { "clang_format" } },
+      dap = "codelldb", indent = { width = 2 },
     },
-    format = { c = { "clang_format" }, cpp = { "clang_format" }, cuda = { "clang_format" } },
-    dap = "codelldb", indent = { width = 2 },
-  },
-  python = {
-    label = "Python", ft = { "python" }, ts = { "python" },
-    lsp = { "basedpyright" },
-    tools = {
-      { bin = "basedpyright-langserver", mason = "basedpyright", server = "basedpyright", needs = PY },
-      { bin = "ruff", mason = "ruff" },
+    python = {
+      label = "Python", ft = { "python" }, ts = { "python" },
+      lsp = { "basedpyright" },
+      tools = {
+        { bin = "basedpyright-langserver", mason = "basedpyright", server = "basedpyright", needs = PY },
+        { bin = "ruff", mason = "ruff" },
+      },
+      format = { python = { "ruff_fix", "ruff_format" } },
+      dap = "debugpy", indent = { width = 4 },
     },
-    format = { python = { "ruff_fix", "ruff_format" } },
-    dap = "debugpy", indent = { width = 4 },
-  },
-  rust = {
-    label = "Rust", ft = { "rust" }, ts = { "rust" },
-    lsp = { "rust_analyzer" },
-    tools = {
-      -- rustup installs a proxy named rust-analyzer even when the component
-      -- is absent, so existence alone proves nothing: ask it for a version.
-      { bin = "rust-analyzer", mason = "rust-analyzer", server = "rust_analyzer",
-        probe = function() return vim.system({ "rust-analyzer", "--version" }):wait().code == 0 end },
+    rust = {
+      label = "Rust", ft = { "rust" }, ts = { "rust" },
+      lsp = { "rust_analyzer" },
+      tools = {
+        -- rustup installs a proxy named rust-analyzer even when the component
+        -- is absent, so existence alone proves nothing: ask it for a version.
+        { bin = "rust-analyzer", mason = "rust-analyzer", server = "rust_analyzer",
+          probe = function() return vim.system({ "rust-analyzer", "--version" }):wait().code == 0 end },
+      },
+      format = { rust = { "rustfmt" } },   -- ships with rustup (`rustup component add rustfmt`)
+      dap = "codelldb", indent = { width = 4 },
     },
-    format = { rust = { "rustfmt" } },   -- ships with rustup (`rustup component add rustfmt`)
-    dap = "codelldb", indent = { width = 4 },
-  },
-  go = {
-    label = "Go", ft = { "go", "gomod", "gowork", "gotmpl" }, ts = { "go", "gomod", "gowork", "gosum" },
-    lsp = { "gopls" },
-    tools = {
-      { bin = "gopls", mason = "gopls", server = "gopls", needs = GO },
-      { bin = "goimports", mason = "goimports", needs = GO },
+    go = {
+      label = "Go", ft = { "go", "gomod", "gowork", "gotmpl" }, ts = { "go", "gomod", "gowork", "gosum" },
+      lsp = { "gopls" },
+      tools = {
+        { bin = "gopls", mason = "gopls", server = "gopls", needs = GO },
+        { bin = "goimports", mason = "goimports", needs = GO },
+      },
+      format = { go = { "goimports", "gofmt", stop = true } },
+      dap = "delve", indent = { width = 4, tabs = true },
     },
-    format = { go = { "goimports", "gofmt", stop = true } },
-    dap = "delve", indent = { width = 4, tabs = true },
-  },
-  java = {
-    label = "Java", ft = { "java" }, ts = { "java" },
-    lsp = { "jdtls" }, jdk = true,
-    tools = { { bin = "jdtls", mason = "jdtls", server = "jdtls", needs = PY } },
-    format = {},                         -- jdtls formats through the LSP fallback
-    indent = { width = 4 },
-  },
-  web = {
-    label = "JavaScript/TypeScript",
-    ft = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
-    ts = { "javascript", "typescript", "tsx", "jsdoc" },
-    lsp = { "vtsls", "eslint" },
-    tools = {
-      { bin = "vtsls", mason = "vtsls", server = "vtsls", needs = NODE },
-      { bin = "vscode-eslint-language-server", mason = "eslint-lsp", server = "eslint", needs = NODE },
-      PRETTIER,
+    java = {
+      label = "Java", ft = { "java" }, ts = { "java" },
+      lsp = { "jdtls" }, jdk = true,
+      tools = { { bin = "jdtls", mason = "jdtls", server = "jdtls", needs = PY } },
+      format = {},                         -- jdtls formats through the LSP fallback
+      indent = { width = 4 },
     },
-    format = {
-      javascript = { "prettier" }, javascriptreact = { "prettier" },
-      typescript = { "prettier" }, typescriptreact = { "prettier" },
+    web = {
+      label = "JavaScript/TypeScript",
+      ft = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
+      ts = { "javascript", "typescript", "tsx", "jsdoc" },
+      lsp = { "vtsls", "eslint" },
+      tools = {
+        { bin = "vtsls", mason = "vtsls", server = "vtsls", needs = NODE },
+        { bin = "vscode-eslint-language-server", mason = "eslint-lsp", server = "eslint", needs = NODE },
+        PRETTIER,
+      },
+      format = {
+        javascript = { "prettier" }, javascriptreact = { "prettier" },
+        typescript = { "prettier" }, typescriptreact = { "prettier" },
+      },
+      indent = { width = 2 },
     },
-    indent = { width = 2 },
-  },
-  html = {
-    label = "HTML/JSP", ft = { "html", "jsp" }, ts = { "html" },
-    lsp = { "html", "emmet_language_server" },
-    tools = {
-      { bin = "vscode-html-language-server", mason = "html-lsp", server = "html", needs = NODE },
-      { bin = "emmet-language-server", mason = "emmet-language-server", server = "emmet_language_server", needs = NODE },
-      PRETTIER,
+    html = {
+      label = "HTML/JSP", ft = { "html", "jsp" }, ts = { "html" },
+      lsp = { "html", "emmet_language_server" },
+      tools = {
+        { bin = "vscode-html-language-server", mason = "html-lsp", server = "html", needs = NODE },
+        { bin = "emmet-language-server", mason = "emmet-language-server", server = "emmet_language_server", needs = NODE },
+        PRETTIER,
+      },
+      format = { html = { "prettier" } },
+      indent = { width = 2 },
     },
-    format = { html = { "prettier" } },
-    indent = { width = 2 },
-  },
-  css = {
-    label = "CSS/SCSS/Less", ft = { "css", "scss", "less" }, ts = { "css", "scss" },
-    lsp = { "cssls" },
-    tools = {
-      { bin = "vscode-css-language-server", mason = "css-lsp", server = "cssls", needs = NODE },
-      PRETTIER,
+    css = {
+      label = "CSS/SCSS/Less", ft = { "css", "scss", "less" }, ts = { "css", "scss" },
+      lsp = { "cssls" },
+      tools = {
+        { bin = "vscode-css-language-server", mason = "css-lsp", server = "cssls", needs = NODE },
+        PRETTIER,
+      },
+      format = { css = { "prettier" }, scss = { "prettier" }, less = { "prettier" } },
+      indent = { width = 2 },
     },
-    format = { css = { "prettier" }, scss = { "prettier" }, less = { "prettier" } },
-    indent = { width = 2 },
-  },
-  php = {
-    label = "PHP", ft = { "php" }, ts = { "php", "phpdoc" },
-    lsp = { "intelephense" },
-    tools = {
-      { bin = "intelephense", mason = "intelephense", server = "intelephense", needs = NODE },
-      { bin = "php-cs-fixer", mason = "php-cs-fixer", needs = PHP },
+    php = {
+      label = "PHP", ft = { "php" }, ts = { "php", "phpdoc" },
+      lsp = { "intelephense" },
+      tools = {
+        { bin = "intelephense", mason = "intelephense", server = "intelephense", needs = NODE },
+        { bin = "php-cs-fixer", mason = "php-cs-fixer", needs = PHP },
+      },
+      format = { php = { "php_cs_fixer" } },
+      indent = { width = 4 },
     },
-    format = { php = { "php_cs_fixer" } },
-    indent = { width = 4 },
-  },
-  asm = {
-    label = "Assembly", ft = { "asm", "nasm", "vmasm" }, ts = { "asm", "nasm" },
-    lsp = { "asm_lsp" },
-    tools = { { bin = "asm-lsp", mason = "asm-lsp", server = "asm_lsp", needs = CARGO } },
-    format = {},
-    indent = { width = 2 },
-  },
-  lua = {
-    label = "Lua", ft = { "lua" }, ts = { "lua", "luadoc" },
-    lsp = { "lua_ls" },
-    tools = {
-      { bin = "lua-language-server", mason = "lua-language-server", server = "lua_ls" },
-      { bin = "stylua", mason = "stylua" },
+    asm = {
+      label = "Assembly", ft = { "asm", "nasm", "vmasm" }, ts = { "asm", "nasm" },
+      lsp = { "asm_lsp" },
+      tools = { { bin = "asm-lsp", mason = "asm-lsp", server = "asm_lsp", needs = CARGO } },
+      format = {},
+      indent = { width = 2 },
     },
-    format = { lua = { "stylua" } },
-    indent = { width = 2 },
-  },
-  shell = {
-    label = "Shell", ft = { "sh", "bash", "zsh" }, ts = { "bash" },
-    lsp = { "bashls" },
-    tools = {
-      { bin = "bash-language-server", mason = "bash-language-server", server = "bashls", needs = NODE },
-      { bin = "shellcheck", mason = "shellcheck" },   -- bashls lints through it
-      { bin = "shfmt", mason = "shfmt" },
+    lua = {
+      label = "Lua", ft = { "lua" }, ts = { "lua", "luadoc" },
+      lsp = { "lua_ls" },
+      tools = {
+        { bin = "lua-language-server", mason = "lua-language-server", server = "lua_ls" },
+        { bin = "stylua", mason = "stylua" },
+      },
+      format = { lua = { "stylua" } },
+      indent = { width = 2 },
     },
-    format = { sh = { "shfmt" }, bash = { "shfmt" } },
-    indent = { width = 2 },
-  },
-  json = {
-    label = "JSON", ft = { "json", "jsonc", "json5" }, ts = { "json", "json5" },
-    lsp = { "jsonls" },
-    tools = {
-      { bin = "vscode-json-language-server", mason = "json-lsp", server = "jsonls", needs = NODE },
-      PRETTIER,
+    shell = {
+      label = "Shell", ft = { "sh", "bash", "zsh" }, ts = { "bash" },
+      lsp = { "bashls" },
+      tools = {
+        { bin = "bash-language-server", mason = "bash-language-server", server = "bashls", needs = NODE },
+        { bin = "shellcheck", mason = "shellcheck" },   -- bashls lints through it
+        { bin = "shfmt", mason = "shfmt" },
+      },
+      format = { sh = { "shfmt" }, bash = { "shfmt" } },
+      indent = { width = 2 },
     },
-    format = { json = { "prettier" }, jsonc = { "prettier" } },
-    indent = { width = 2 },
-  },
-  yaml = {
-    label = "YAML", ft = { "yaml" }, ts = { "yaml" },
-    lsp = { "yamlls" },
-    tools = {
-      { bin = "yaml-language-server", mason = "yaml-language-server", server = "yamlls", needs = NODE },
-      PRETTIER,
+    json = {
+      label = "JSON", ft = { "json", "jsonc", "json5" }, ts = { "json", "json5" },
+      lsp = { "jsonls" },
+      tools = {
+        { bin = "vscode-json-language-server", mason = "json-lsp", server = "jsonls", needs = NODE },
+        PRETTIER,
+      },
+      format = { json = { "prettier" }, jsonc = { "prettier" } },
+      indent = { width = 2 },
     },
-    format = { yaml = { "prettier" } },
-    indent = { width = 2 },
-  },
-  toml = {
-    label = "TOML", ft = { "toml" }, ts = { "toml" },
-    lsp = { "taplo" },
-    tools = { { bin = "taplo", mason = "taplo", server = "taplo" } },
-    format = { toml = { "taplo" } },
-    indent = { width = 2 },
-  },
-  markdown = {
-    label = "Markdown", ft = { "markdown" }, ts = { "markdown", "markdown_inline" },
-    lsp = { "marksman" },
-    tools = {
-      { bin = "marksman", mason = "marksman", server = "marksman" },
-      PRETTIER,
+    yaml = {
+      label = "YAML", ft = { "yaml" }, ts = { "yaml" },
+      lsp = { "yamlls" },
+      tools = {
+        { bin = "yaml-language-server", mason = "yaml-language-server", server = "yamlls", needs = NODE },
+        PRETTIER,
+      },
+      format = { yaml = { "prettier" } },
+      indent = { width = 2 },
     },
-    format = { markdown = { "prettier" } },
-    indent = { width = 2 },
-  },
-  cmake = {
-    label = "CMake", ft = { "cmake" }, ts = { "cmake" },
-    lsp = { "neocmake" },
-    tools = { { bin = "neocmakelsp", mason = "neocmakelsp", server = "neocmake" } },
-    format = {},
-    indent = { width = 2 },
-  },
-  docker = {
-    label = "Dockerfile", ft = { "dockerfile" }, ts = { "dockerfile" },
-    lsp = { "dockerls" },
-    tools = { { bin = "docker-langserver", mason = "dockerfile-language-server", server = "dockerls", needs = NODE } },
-    format = {},
-    indent = { width = 2 },
-  },
-  xml = {
-    label = "XML", ft = { "xml", "xsd", "xsl", "xslt", "svg" }, ts = { "xml" },
-    lsp = { "lemminx" },
-    tools = { { bin = "lemminx", mason = "lemminx", server = "lemminx" } },
-    format = {},
-    indent = { width = 2 },
-  },
-  sql = {
-    label = "SQL", ft = { "sql", "mysql", "plsql" }, ts = { "sql" },
-    lsp = {},
-    tools = { { bin = "sql-formatter", mason = "sql-formatter", needs = NODE } },
-    format = { sql = { "sql_formatter" }, mysql = { "sql_formatter" } },
-    indent = { width = 2 },
-  },
-  make = {
-    label = "Make", ft = { "make" }, ts = { "make" },
-    lsp = {}, tools = {}, format = {},
-    indent = { width = 8, tabs = true },   -- recipes demand real <Tab> characters
-  },
-  vim = {
-    label = "Vim script", ft = { "vim", "help" }, ts = { "vim", "vimdoc" },
-    lsp = {}, tools = {}, format = {},
-    indent = { width = 2 },
-  },
-}
+    toml = {
+      label = "TOML", ft = { "toml" }, ts = { "toml" },
+      lsp = { "taplo" },
+      tools = { { bin = "taplo", mason = "taplo", server = "taplo" } },
+      format = { toml = { "taplo" } },
+      indent = { width = 2 },
+    },
+    markdown = {
+      label = "Markdown", ft = { "markdown" }, ts = { "markdown", "markdown_inline" },
+      lsp = { "marksman" },
+      tools = {
+        { bin = "marksman", mason = "marksman", server = "marksman" },
+        PRETTIER,
+      },
+      format = { markdown = { "prettier" } },
+      indent = { width = 2 },
+    },
+    cmake = {
+      label = "CMake", ft = { "cmake" }, ts = { "cmake" },
+      lsp = { "neocmake" },
+      tools = { { bin = "neocmakelsp", mason = "neocmakelsp", server = "neocmake" } },
+      format = {},
+      indent = { width = 2 },
+    },
+    docker = {
+      label = "Dockerfile", ft = { "dockerfile" }, ts = { "dockerfile" },
+      lsp = { "dockerls" },
+      tools = { { bin = "docker-langserver", mason = "dockerfile-language-server", server = "dockerls", needs = NODE } },
+      format = {},
+      indent = { width = 2 },
+    },
+    xml = {
+      label = "XML", ft = { "xml", "xsd", "xsl", "xslt", "svg" }, ts = { "xml" },
+      lsp = { "lemminx" },
+      tools = { { bin = "lemminx", mason = "lemminx", server = "lemminx" } },
+      format = {},
+      indent = { width = 2 },
+    },
+    sql = {
+      label = "SQL", ft = { "sql", "mysql", "plsql" }, ts = { "sql" },
+      lsp = {},
+      tools = { { bin = "sql-formatter", mason = "sql-formatter", needs = NODE } },
+      format = { sql = { "sql_formatter" }, mysql = { "sql_formatter" } },
+      indent = { width = 2 },
+    },
+    make = {
+      label = "Make", ft = { "make" }, ts = { "make" },
+      lsp = {}, tools = {}, format = {},
+      indent = { width = 8, tabs = true },   -- recipes demand real <Tab> characters
+    },
+    vim = {
+      label = "Vim script", ft = { "vim", "help" }, ts = { "vim", "vimdoc" },
+      lsp = {}, tools = {}, format = {},
+      indent = { width = 2 },
+    },
+  }
 
--- filetype -> language id
-local FT_LANG = {}
-for id, L in pairs(LANGS) do
-  L.id = id
-  for _, ft in ipairs(L.ft) do FT_LANG[ft] = id end
-end
-local function lang_of(ft) return LANGS[FT_LANG[ft or ""] or ""] end
-
--- TODO, FIXME and the like in comments: every language's injections hand
--- its comments to the comment parser, so installing it is all it takes. Off,
--- its highlights are emptied too, in case it was installed while on.
--- The colours are Longhand's: NeoSolarized leaves these groups to Neovim's
--- links (to diagnostics), which it draws as a bare undercurl, or not at all.
--- Each kind gets TODO's look, a Solarized colour behind the word.
-if SETTINGS.todo then
-  for _, L in pairs(LANGS) do table.insert(L.ts, "comment") end
-  local function todo_colours()
-    local fg = vim.o.background == "light" and "#fdf6e3" or "#002b36"
-    for kind, bg in pairs({ todo = "#b58900", note = "#268bd2", warning = "#cb4b16", error = "#dc322f" }) do
-      vim.api.nvim_set_hl(0, "@comment." .. kind, { fg = fg, bg = bg })
-    end
+  -- filetype -> language id
+  local FT_LANG = {}
+  for id, L in pairs(LANGS) do
+    L.id = id
+    for _, ft in ipairs(L.ft) do FT_LANG[ft] = id end
   end
-  todo_colours()
-  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = todo_colours })
-else
-  vim.treesitter.query.set("comment", "highlights", "")
-end
+  local function lang_of(ft) return LANGS[FT_LANG[ft or ""] or ""] end
 
--- Indentation per language, applied after ftplugins (hence the schedule) and
--- only when the project has not spoken through .editorconfig.
-vim.api.nvim_create_autocmd("FileType", {
-  group = habits,
-  callback = function(ev)
-    vim.schedule(function()
-      local buf = ev.buf
-      if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then return end
-      -- Neovim's built-in .editorconfig support leaves what it applied in
-      -- the buffer variable b:editorconfig.
-      local ec = vim.b[buf].editorconfig
-      if type(ec) == "table" and (ec.indent_style or ec.indent_size or ec.tab_width) then return end
-      local L = lang_of(vim.bo[buf].filetype)
-      local ind = L and L.indent or { width = 2 }
-      vim.bo[buf].expandtab = not ind.tabs
-      vim.bo[buf].tabstop = ind.width
-      vim.bo[buf].shiftwidth = ind.width
-      vim.bo[buf].softtabstop = ind.tabs and 0 or ind.width
-    end)
-  end,
-})
+  -- TODO, FIXME and the like in comments: every language's injections hand
+  -- its comments to the comment parser, so installing it is all it takes. Off,
+  -- its highlights are emptied too, in case it was installed while on.
+  -- The colours are Longhand's: NeoSolarized leaves these groups to Neovim's
+  -- links (to diagnostics), which it draws as a bare undercurl, or not at all.
+  -- Each kind gets TODO's look, a Solarized colour behind the word.
+  if SETTINGS.todo then
+    for _, L in pairs(LANGS) do table.insert(L.ts, "comment") end
+    local function todo_colours()
+      local fg = vim.o.background == "light" and "#fdf6e3" or "#002b36"
+      for kind, bg in pairs({ todo = "#b58900", note = "#268bd2", warning = "#cb4b16", error = "#dc322f" }) do
+        vim.api.nvim_set_hl(0, "@comment." .. kind, { fg = fg, bg = bg })
+      end
+    end
+    todo_colours()
+    vim.api.nvim_create_autocmd("ColorScheme", { group = Habits.habits, callback = todo_colours })
+  else
+    vim.treesitter.query.set("comment", "highlights", "")
+  end
+
+  -- Indentation per language, applied after ftplugins (hence the schedule) and
+  -- only when the project has not spoken through .editorconfig.
+  vim.api.nvim_create_autocmd("FileType", {
+    group = Habits.habits,
+    callback = function(ev)
+      vim.schedule(function()
+        local buf = ev.buf
+        if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then return end
+        -- Neovim's built-in .editorconfig support leaves what it applied in
+        -- the buffer variable b:editorconfig.
+        local ec = vim.b[buf].editorconfig
+        if type(ec) == "table" and (ec.indent_style or ec.indent_size or ec.tab_width) then return end
+        local L = lang_of(vim.bo[buf].filetype)
+        local ind = L and L.indent or { width = 2 }
+        vim.bo[buf].expandtab = not ind.tabs
+        vim.bo[buf].tabstop = ind.width
+        vim.bo[buf].shiftwidth = ind.width
+        vim.bo[buf].softtabstop = ind.tabs and 0 or ind.width
+      end)
+    end,
+  })
+  return { FT_LANG = FT_LANG, GO = GO, LANGS = LANGS, NODE = NODE, PY = PY, lang_of = lang_of }
+end
+local Languages = require("longhand.languages")
 
 -- ============================================================================
 -- 9. Provisioning — fetch what a language needs, the first time it is needed
 -- ============================================================================
-local P = {
-  busy   = {},   -- label -> true while something is being fetched (shown in the statusline)
-  ready  = {},   -- language id -> true once provisioned this session
-  failed = {},   -- language id -> list of human-readable problems
-  offered = {},  -- system dependency -> true once offered this session
-}
+package.preload["longhand.provision"] = function()
+  local P = {
+    busy   = {},   -- label -> true while something is being fetched (shown in the statusline)
+    ready  = {},   -- language id -> true once provisioned this session
+    failed = {},   -- language id -> list of human-readable problems
+    offered = {},  -- system dependency -> true once offered this session
+  }
 
-local function busy(label, on)
-  P.busy[label] = on or nil
-  -- busy() may be called from a fast callback: redraw the statusline later.
-  vim.schedule(function() pcall(vim.cmd.redrawstatus) end)
-end
-
--- Run `work(done)` once per key, however many callers ask at the same time;
--- every caller's callback receives the same result.
-local inflight = {}
-local function once(key, work, cb)
-  if inflight[key] then
-    table.insert(inflight[key], cb)
-    return
+  local function busy(label, on)
+    P.busy[label] = on or nil
+    -- busy() may be called from a fast callback: redraw the statusline later.
+    vim.schedule(function() pcall(vim.cmd.redrawstatus) end)
   end
-  inflight[key] = { cb }
-  work(function(...)
-    local waiters = inflight[key]
-    inflight[key] = nil
-    -- pack_len/unpack_len keep the arguments exactly, nil holes included
-    -- (a plain {...} would lose a trailing nil).
-    local args = vim.F.pack_len(...)
-    for _, f in ipairs(waiters) do
-      vim.schedule(function() f(vim.F.unpack_len(args)) end)
-    end
-  end)
-end
 
--- Callbacks from vim.system and friends arrive in a "fast" context where most
--- of the editor API is off limits; this hops back onto the main loop.
-local function main(fn) return vim.schedule_wrap(fn) end
-
--- A tiny parallel join: start every job, call `done(results)` when all finish.
-local function all(jobs, done)
-  local n, results = #jobs, {}
-  if n == 0 then return done(results) end
-  for i, job in ipairs(jobs) do
-    job(function(ok, why)
-      results[i] = { ok = ok, why = why }
-      n = n - 1
-      if n == 0 then done(results) end
-    end)
-  end
-end
-
--- ---------------------------------------------------------------------------
--- 9a. System dependencies — the only things we cannot fetch ourselves
--- ---------------------------------------------------------------------------
-local function python_cmd() return exe("python3") and "python3" or (exe("python") and "python") or nil end
-
-local SYSDEPS = {
-  cc = {
-    what = "a C compiler (Tree-sitter builds its parsers with it)",
-    ok = function() return exe("cc") or exe("gcc") or exe("clang") or exe("cl") end,
-    apt = "build-essential", mac = "xcode-select --install", win = "winget install -e --id LLVM.LLVM",
-  },
-  git = {
-    what = "git", ok = function() return exe("git") end,
-    apt = "git", mac = "xcode-select --install", win = "winget install -e --id Git.Git",
-  },
-  curl = { what = "curl", ok = function() return exe("curl") end, apt = "curl" },
-  unzip = { what = "unzip (Mason unpacks .zip releases)", ok = function() return IS_WIN or exe("unzip") end, apt = "unzip" },
-  venv = {
-    what = "python3-venv (Mason installs Python tools into private venvs)",
-    ok = function(self)
-      if self.cached then return true end
-      local py = python_cmd()
-      self.cached = py ~= nil and vim.system({ py, "-c", "import ensurepip, venv" }):wait().code == 0
-      return self.cached
-    end,
-    apt = "python3-venv",
-  },
-}
-
-local function sysdep_command(dep)
-  if OS == "linux" then
-    if dep.apt and exe("apt-get") then return "sudo apt-get install -y " .. dep.apt end
-    return nil
-  end
-  return OS == "mac" and dep.mac or dep.win
-end
-
--- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
-local function float_term(cmd, title, on_exit)
-  -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"   -- closing the window also frees the buffer
-  local w = math.min(110, math.floor(vim.o.columns * 0.85))
-  local h = math.min(30, math.floor(vim.o.lines * 0.6))
-  -- nvim_open_win(buf, enter, config): relative = "editor" makes a floating
-  -- window, placed by row/col; enter = true moves the cursor into it.
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor", width = w, height = h,
-    row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
-    border = "rounded", title = " " .. title .. " ", title_pos = "center",
-  })
-  -- When the terminal's buffer goes away (the key Neovim closes an ended
-  -- terminal with), the float must go too. Neovim keeps a window open if the
-  -- buffer was the last one in the buffer list (the start screen and this
-  -- float are both unlisted) and gives it a new empty buffer instead; that
-  -- window is closed here and the empty buffer dropped.
-  vim.api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = function()
-    vim.schedule(function()
-      if not vim.api.nvim_win_is_valid(win) then return end
-      local left = vim.api.nvim_win_get_buf(win)
-      pcall(vim.api.nvim_win_close, win, true)
-      if left ~= buf and vim.api.nvim_buf_is_valid(left) and vim.api.nvim_buf_get_name(left) == ""
-        and not vim.bo[left].modified and vim.api.nvim_buf_line_count(left) == 1
-        and vim.api.nvim_buf_get_lines(left, 0, 1, false)[1] == "" and #vim.fn.win_findbuf(left) == 0 then
-        pcall(vim.api.nvim_buf_delete, left, { force = true })
-      end
-    end)
-  end })
-  -- jobstart with term = true runs cmd in a terminal inside the current
-  -- buffer (the float), so prompts such as sudo's password work there.
-  vim.fn.jobstart(cmd, {
-    term = true,
-    on_exit = function(_, code)
-      vim.schedule(function()
-        -- Neovim closes an ended terminal on any key, but only in Terminal
-        -- mode; <Esc> or a mouse click leaves it. So once the program has
-        -- ended, q or <Esc> in Normal mode closes the window too, and so does
-        -- moving to another window. While it runs nothing closes it: i
-        -- returns to the program.
-        if vim.api.nvim_buf_is_valid(buf) then
-          local function close()
-            if vim.api.nvim_win_is_valid(win) then pcall(vim.api.nvim_win_close, win, true) end
-          end
-          for _, key in ipairs({ "q", "<Esc>" }) do
-            vim.keymap.set("n", key, close, { buffer = buf, nowait = true, desc = "Close this window" })
-          end
-          vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true,
-            callback = function() vim.schedule(close) end })
-        end
-        on_exit(code)
-      end)
-    end,
-  })
-  vim.cmd.startinsert()   -- Terminal mode: keys go to the program
-end
-
--- Offer to install a missing system dependency. Nothing runs without consent;
--- in headless mode we can only print the command.
-local function offer_sysdep(key, cb)
-  local dep = SYSDEPS[key]
-  if dep:ok() then return cb(true) end
-  once("sysdep:" .. key, function(done)
-    local cmd = sysdep_command(dep)
-    if P.offered[key] or HEADLESS or not cmd then
-      if not P.offered[key] then
-        notify(("Missing %s.%s"):format(dep.what, cmd and ("\nInstall with:  " .. cmd) or
-          "\nInstall it with your system package manager, then run :Longhand install."), vim.log.levels.WARN)
-      end
-      P.offered[key] = true
-      return done(false, "missing " .. dep.what)
-    end
-    P.offered[key] = true
-    -- vim.ui.select(items, opts, on_choice) shows a menu (Neovim's own: a
-    -- numbered list); on_choice(item, index) gets nil when it is dismissed.
-    vim.ui.select({ "Install now (opens a terminal)", "Show me the command", "Not now" }, {
-      prompt = "Longhand needs " .. dep.what .. ":",
-    }, function(_, idx)
-      if idx == 1 then
-        float_term(cmd, "Installing " .. key, function(code)
-          if code == 0 and dep:ok() then
-            record("system-packages.tsv", OS, dep.apt or key, cmd)
-            notify("Installed " .. dep.what .. ".")
-            done(true)
-          else
-            done(false, "installing " .. dep.what .. " failed")
-          end
-        end)
-      else
-        if idx == 2 then notify("Run this yourself, then :Longhand install\n  " .. cmd) end
-        done(false, "missing " .. dep.what)
-      end
-    end)
-  end, cb)
-end
-
--- ---------------------------------------------------------------------------
--- 9b. Downloads — plain curl + tar, available on all three platforms
---     (Windows 10+ ships both, and its tar unpacks .zip as well).
--- ---------------------------------------------------------------------------
-local function download_and_extract(url, dest, opts, cb)
-  opts = opts or {}
-  local file = joinpath(DIR.dl, opts.name or url:match("[^/?]+$") or "download")
-  vim.fn.delete(dest, "rf")
-  vim.fn.mkdir(dest, "p")
-  -- Asynchronous: vim.system returns at once; main() brings the callback back
-  -- onto the main loop when curl ends, then tar runs the same way.
-  vim.system(curl("-o", file, url), {}, main(function(r)
-    if r.code ~= 0 then return cb(false, "download failed: " .. url) end
-    local args = { "tar", "-xf", file, "-C", dest }
-    if opts.strip then table.insert(args, "--strip-components=" .. opts.strip) end
-    vim.system(args, {}, main(function(t)
-      os.remove(file)
-      if t.code == 0 then return cb(true) end
-      cb(false, "extracting failed: " .. (t.stderr or ""))
-    end))
-  end))
-end
-
--- Resolve the newest release tag of a GitHub repository through the
--- /releases/latest redirect: no API token, no rate limit.
-local function github_latest(repo, cb)
-  vim.system(curl("-I", "-o", NULL_DEV, "-w", "%{url_effective}",
-    SETTINGS.github .. "/" .. repo .. "/releases/latest"), { text = true }, main(function(r)
-    cb(r.code == 0 and r.stdout:match("/releases/tag/([^/%s]+)%s*$") or nil)
-  end))
-end
-
--- ---------------------------------------------------------------------------
--- 9c. Portable command-line tools (fuzzy finding and grepping)
--- ---------------------------------------------------------------------------
-local PLATFORM = OS .. "_" .. ARCH
-local PORTABLE = {
-  rg = {
-    repo = "BurntSushi/ripgrep", pin = "14.1.1", tag = function(v) return v end,
-    asset = function(v)
-      local t = ({ linux_x64 = "x86_64-unknown-linux-musl", linux_arm64 = "aarch64-unknown-linux-gnu",
-        mac_x64 = "x86_64-apple-darwin", mac_arm64 = "aarch64-apple-darwin", win_x64 = "x86_64-pc-windows-msvc" })[PLATFORM]
-      return t and ("ripgrep-%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
-    end,
-  },
-  fd = {
-    repo = "sharkdp/fd", pin = "10.2.0", tag = function(v) return "v" .. v end,
-    asset = function(v)
-      local t = ({ linux_x64 = "x86_64-unknown-linux-musl", linux_arm64 = "aarch64-unknown-linux-musl",
-        mac_x64 = "x86_64-apple-darwin", mac_arm64 = "aarch64-apple-darwin", win_x64 = "x86_64-pc-windows-msvc" })[PLATFORM]
-      return t and ("fd-v%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
-    end,
-  },
-  fzf = {
-    repo = "junegunn/fzf", pin = "0.65.2", tag = function(v) return "v" .. v end,
-    asset = function(v)
-      local t = ({ linux_x64 = "linux_amd64", linux_arm64 = "linux_arm64", mac_x64 = "darwin_amd64",
-        mac_arm64 = "darwin_arm64", win_x64 = "windows_amd64" })[PLATFORM]
-      return t and ("fzf-%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
-    end,
-  },
-}
-
-local function ensure_portable(name, cb)
-  if exe(name) then return cb(true) end
-  local spec = PORTABLE[name]
-  once("portable:" .. name, function(done)
-    busy(name, true)
-    local function fetch(version, fallback)
-      local asset = spec.asset(version)
-      if not asset then busy(name, false); return done(false, name .. ": no build for " .. PLATFORM) end
-      local url = ("%s/%s/releases/download/%s/%s"):format(SETTINGS.github, spec.repo, spec.tag(version), asset)
-      local tmp = joinpath(DIR.dl, name .. "-unpack")
-      download_and_extract(url, tmp, {}, function(ok, why)
-        if not ok then
-          if fallback then return fetch(fallback) end
-          busy(name, false)
-          return done(false, why)
-        end
-        local found = vim.fs.find(name .. EXE, { path = tmp, type = "file", limit = 1 })[1]
-        if found then
-          local target = joinpath(DIR.bin, name .. EXE)
-          os.remove(target)
-          uv.fs_rename(found, target)
-          uv.fs_chmod(target, 493)   -- 0755
-        end
-        vim.fn.delete(tmp, "rf")
-        busy(name, false)
-        done(found ~= nil, not found and (name .. ": binary not found in archive") or nil)
-      end)
-    end
-    github_latest(spec.repo, function(tag)
-      local latest = tag and tag:gsub("^v", "")
-      if latest and latest ~= spec.pin then fetch(latest, spec.pin) else fetch(spec.pin) end
-    end)
-  end, cb)
-end
-
--- ---------------------------------------------------------------------------
--- 9d. Runtimes that tooling needs but your projects may not
--- ---------------------------------------------------------------------------
-local function cmd_major_version(cmd, pattern)
-  if not exe(cmd[1]) then return nil end
-  local r = vim.system(cmd, { text = true }):wait()
-  local out = (r.stdout or "") .. (r.stderr or "")
-  return tonumber(out:match(pattern) or "")
-end
-
--- Node.js — powers most web-flavoured language servers. A system Node of
--- version 18 or newer is used as is; otherwise a portable LTS build is
--- unpacked into the sandbox and put on PATH for this Neovim only.
-local NODE_DIR = joinpath(DIR.runtimes, "node")
-local NODE_BIN = IS_WIN and NODE_DIR or joinpath(NODE_DIR, "bin")
-if vim.fn.executable(joinpath(NODE_BIN, "node" .. EXE)) == 1 then path_add(NODE_BIN, true) end
-
-local function ensure_node(cb)
-  local major = cmd_major_version({ "node", "--version" }, "^v(%d+)")
-  if major and major >= 18 and exe("npm") then return cb(true) end
-  once("runtime:node", function(done)
-    busy("node", true)
-    vim.system(curl(SETTINGS.node_dist .. "/index.json"), { text = true }, main(function(r)
-      local ok, index = pcall(vim.json.decode, r.stdout or "")
-      local version
-      if ok and type(index) == "table" then
-        for _, rel in ipairs(index) do
-          if rel.lts then version = rel.version; break end
-        end
-      end
-      local plat = ({ linux_x64 = "linux-x64", linux_arm64 = "linux-arm64", mac_x64 = "darwin-x64",
-        mac_arm64 = "darwin-arm64", win_x64 = "win-x64" })[PLATFORM]
-      if not version or not plat then
-        busy("node", false)
-        return done(false, "cannot reach " .. SETTINGS.node_dist .. " to fetch Node.js")
-      end
-      local url = ("%s/%s/node-%s-%s.%s"):format(SETTINGS.node_dist, version, version, plat, IS_WIN and "zip" or "tar.gz")
-      download_and_extract(url, NODE_DIR, { strip = 1 }, function(okx, why)
-        busy("node", false)
-        if okx then path_add(NODE_BIN, true) end
-        done(okx, why)
-      end)
-    end))
-  end, cb)
-end
-
--- JDK 21+ — jdtls refuses anything older. Your projects may still build with
--- Java 8 or 17: this JDK is handed to jdtls alone (via JAVA_HOME in its
--- environment) and never appears on your PATH.
-local JDK_DIR = joinpath(DIR.runtimes, "jdk21")
-local function jdk_home_from(dir)
-  local home = OS == "mac" and joinpath(dir, "Contents", "Home") or dir
-  return vim.fn.executable(joinpath(home, "bin", "java" .. EXE)) == 1 and home or nil
-end
-local function java_major(java)
-  return cmd_major_version({ java, "-version" }, 'version "1%.(%d+)') -- 1.8 style
-    or cmd_major_version({ java, "-version" }, 'version "(%d+)')
-end
-
--- Find a usable JDK 21+ without downloading anything.
--- Returns found (boolean) and the JAVA_HOME to hand to jdtls (nil = PATH's java).
-local function jdk21_local()
-  local jh = vim.env.JAVA_HOME
-  if jh and (java_major(joinpath(jh, "bin", "java" .. EXE)) or 0) >= 21 then return true, jh end
-  local home = jdk_home_from(JDK_DIR)
-  if home then return true, home end
-  if (java_major("java") or 0) >= 21 then return true, nil end
-  return false, nil
-end
-
--- cb(ok, err, java_home)
-local function ensure_jdk21(cb)
-  local found, home = jdk21_local()
-  if found then return cb(true, nil, home) end
-  once("runtime:jdk21", function(done)
-    busy("jdk21", true)
-    local os_name = ({ linux = "linux", mac = "mac", win = "windows" })[OS]
-    local url = ("%s/v3/binary/latest/21/ga/%s/%s/jdk/hotspot/normal/eclipse"):format(
-      SETTINGS.adoptium_api, os_name, ARCH == "arm64" and "aarch64" or "x64")
-    download_and_extract(url, JDK_DIR, { strip = 1, name = IS_WIN and "jdk21.zip" or "jdk21.tar.gz" }, function(ok, why)
-      busy("jdk21", false)
-      local h = ok and jdk_home_from(JDK_DIR) or nil
-      if h then return done(true, nil, h) end
-      done(false, why or "JDK 21 unpacked but no java binary inside")
-    end)
-  end, cb)
-end
-
-local function jdtls_env(java_home)
-  if not java_home then return {} end
-  return { cmd_env = {
-    JAVA_HOME = java_home,
-    PATH = joinpath(java_home, "bin") .. PATH_SEP .. (vim.env.PATH or ""),
-  } }
-end
-
--- Runtimes an installer needs. Toolchains you write code with (Go, Cargo,
--- PHP, Python) are yours to install; we only check for them.
-local function ensure_runtime(need, cb)
-  if not need then return cb(true) end
-  if need == NODE then return ensure_node(cb) end
-  if need == PY then
-    if not python_cmd() then return cb(false, "Python 3 is not installed") end
-    if OS == "linux" then return offer_sysdep("venv", cb) end
-    return cb(true)
-  end
-  local bin = ({ go = "go", cargo = "cargo", php = "php" })[need]
-  if exe(bin) then return cb(true) end
-  cb(false, ("the %s toolchain is not installed"):format(bin))
-end
-
--- ---------------------------------------------------------------------------
--- 9e. Mason — language servers, formatters and debug adapters
--- ---------------------------------------------------------------------------
-local mason_refreshed, mason_offline = false, false
-local function mason_registry(cb)
-  local ok, reg = pcall(require, "mason-registry")
-  if not ok then return cb(nil) end
-  if mason_refreshed then return cb(reg) end
-  once("mason:refresh", function(done)
-    -- mason-registry is Mason's catalogue of packages; refresh() downloads
-    -- the current one (from api.github.com) and calls back.
-    reg.refresh(main(function(success)
-      mason_refreshed = true
-      mason_offline = not success
-      done(reg)
-    end))
-  end, cb)
-end
-
-local function mason_install(name, cb)
-  mason_registry(function(reg)
-    if not reg then return cb(false, "mason.nvim is not available") end
-    local ok, pkg = pcall(reg.get_package, name)
-    if not ok then
-      return cb(false, mason_offline
-        and ("the Mason registry could not be downloaded (network or proxy?) — needed for " .. name)
-        or ("unknown Mason package " .. name))
-    end
-    -- Language tools are not part of a generation: whatever is installed
-    -- stays, and a missing one is installed at Mason's latest version.
-    if pkg:is_installed() then return cb(true) end
-    once("mason:" .. name, function(done)
-      busy(name, true)
-      local function finish(success, err)
-        busy(name, false)
-        done(success, not success and (name .. ": " .. tostring(err)) or nil)
-      end
-      -- A Mason package is an object: pkg:install(opts, cb) installs it,
-      -- pkg:once(event, fn) waits for one that is already being installed.
-      if pkg:is_installing() then
-        pkg:once("install:success", main(function() finish(true) end))
-        pkg:once("install:failed", main(function(e) finish(false, e) end))
-      else
-        pkg:install({}, main(function(success, result) finish(success, result) end))
-      end
-    end, cb)
-  end)
-end
-
-local function tool_ok(t)
-  if not exe(t.bin) then return false end
-  return not t.probe or t.probe()
-end
-
-local function ensure_tool(t, cb)
-  if tool_ok(t) then return cb(true) end
-  ensure_runtime(t.needs, function(ok, why)
-    if not ok then return cb(false, t.bin .. ": " .. why) end
-    mason_install(t.mason, function(installed, err)
-      if installed then return cb(true) end
-      -- Some Mason packages have no build for this machine (clangd on Linux
-      -- arm64, for example): the system package manager is the fallback.
-      if t.apt and OS == "linux" then
-        SYSDEPS["pkg:" .. t.bin] = SYSDEPS["pkg:" .. t.bin] or
-          { what = t.bin, ok = function() return exe(t.bin) end, apt = t.apt }
-        return offer_sysdep("pkg:" .. t.bin, function(sys_ok) cb(sys_ok, not sys_ok and err or nil) end)
-      end
-      cb(false, err)
-    end)
-  end)
-end
-
--- ---------------------------------------------------------------------------
--- 9f. Tree-sitter parsers
--- ---------------------------------------------------------------------------
-local function ts_installed()
-  local ok, nts = pcall(require, "nvim-treesitter")
-  if not ok then return {} end
-  local set = {}
-  for _, l in ipairs(nts.get_installed("parsers")) do set[l] = true end
-  return set
-end
-
--- Start Tree-sitter highlighting (and its experimental indent, when the
--- language has an indent query) for a buffer, if a parser is available.
-local function ts_start(buf)
-  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then return end
-  local ft = vim.bo[buf].filetype
-  local lang = vim.treesitter.language.get_lang(ft) or ft
-  -- vim.treesitter.start(buf, lang): highlight this buffer from the parser's
-  -- syntax tree (fails, harmlessly, when the parser is not installed).
-  if not pcall(vim.treesitter.start, buf, lang) then return end
-  if vim.treesitter.query.get(lang, "indents") and package.loaded["nvim-treesitter"] then
-    -- 'indentexpr' is evaluated as Vimscript; v:lua.<expr> calls Lua from there.
-    vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
-  end
-  -- Folds that follow the syntax (zM closes them all, zo opens one, zR all),
-  -- open to start with. Set for this buffer in each window showing it
-  -- (vim.wo[0][0]), never globally: a diff window folds by itself and is left
-  -- alone. The folded line keeps Neovim's "+-- 12 lines: …": with foldtext ""
-  -- (the line in its colours) a window later put in diff mode would show its
-  -- folds unlike the other side's, as no event tells when diff mode begins.
-  if SETTINGS.fold then
-    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-      vim.api.nvim_win_call(win, function()
-        if vim.wo.diff then return end
-        local wo = vim.wo[0][0]
-        wo.foldmethod, wo.foldexpr, wo.foldlevel = "expr", "v:lua.vim.treesitter.foldexpr()", 99
-      end)
-    end
-  end
-end
-
--- Parsers from `langs` that nvim-treesitter offers but are not installed yet.
-local ts_available
-local function ts_missing(langs)
-  local ok, nts = pcall(require, "nvim-treesitter")
-  if not ok then return {} end
-  if not ts_available then
-    ts_available = {}
-    for _, l in ipairs(nts.get_available()) do ts_available[l] = true end
-  end
-  local have, missing = ts_installed(), {}
-  for _, l in ipairs(langs or {}) do
-    if ts_available[l] and not have[l] then table.insert(missing, l) end
-  end
-  return missing
-end
-
-local function ensure_parsers(langs, cb)
-  local ok, nts = pcall(require, "nvim-treesitter")
-  if not ok then return cb(false, "nvim-treesitter is not available") end
-  local missing = ts_missing(langs)
-  if #missing == 0 then return cb(true) end
-  offer_sysdep("cc", function(cc_ok, why)
-    if not cc_ok then return cb(false, "parsers: " .. why) end
-    ensure_tool({ bin = "tree-sitter", mason = "tree-sitter-cli" }, function(cli_ok, cli_why)
-      if not cli_ok then return cb(false, "parsers: " .. tostring(cli_why)) end
-      once("parsers:" .. table.concat(missing, ","), function(done)
-        busy("parsers", true)
-        -- The tree-sitter CLI keeps a lock directory under $XDG_CACHE_HOME;
-        -- point it into the sandbox while it runs.
-        local saved_cache = vim.env.XDG_CACHE_HOME
-        vim.env.XDG_CACHE_HOME = DIR.xdg
-        nts.install(missing):await(main(function(err, success)
-          vim.env.XDG_CACHE_HOME = saved_cache
-          busy("parsers", false)
-          if not err and success ~= false then return done(true) end
-          done(false, "parsers: " .. (err and tostring(err) or "download or build failed (details in :messages)"))
-        end))
-      end, cb)
-    end)
-  end)
-end
-
--- ---------------------------------------------------------------------------
--- 9g. Bringing a language to life
--- ---------------------------------------------------------------------------
-local lsp_extra = {}   -- per-server config set at provisioning time (e.g. jdtls JAVA_HOME)
-
-local function enable_servers(L)
-  local enabled_any = false
-  for _, server in ipairs(L.lsp) do
-    local ready = true
-    for _, t in ipairs(L.tools) do
-      if t.server == server and not exe(t.bin) then ready = false end
-    end
-    -- vim.lsp.config(name, cfg) merges settings into a server's definition
-    -- (nvim-lspconfig ships the defaults as lsp/<name>.lua); vim.lsp.enable(name)
-    -- starts it automatically for every buffer of its filetypes.
-    if ready and not vim.lsp.is_enabled(server) then
-      if lsp_extra[server] then vim.lsp.config(server, lsp_extra[server]) end
-      vim.lsp.enable(server)
-      enabled_any = true
-    end
-  end
-  if not enabled_any then return end
-  -- vim.lsp.enable() attaches to already-open buffers only once startup is
-  -- over; we may be called earlier, so knock on those buffers ourselves.
-  local fts = {}
-  for _, ft in ipairs(L.ft) do fts[ft] = true end
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and fts[vim.bo[buf].filetype] then
-      -- nvim_exec_autocmds fires an event by hand: here FileType, only for
-      -- the autocmds vim.lsp.enable registered (group "nvim.lsp.enable").
-      pcall(vim.api.nvim_exec_autocmds, "FileType", { group = "nvim.lsp.enable", buffer = buf })
-    end
-  end
-end
-
-local function restart_highlighting(L)
-  local fts = {}
-  for _, ft in ipairs(L.ft) do fts[ft] = true end
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and fts[vim.bo[buf].filetype] then ts_start(buf) end
-  end
-end
-
--- Provision one language: parsers, tools, runtimes, then enable its servers.
--- Safe to call repeatedly; after the first success it is (nearly) free.
-local function ensure_lang(id, opts)
-  opts = opts or {}
-  local L = LANGS[id]
-  if not L or (P.ready[id] and not opts.force) then return end
-  if not SETTINGS.auto_install and not opts.force then
-    enable_servers(L)
-    return
-  end
-  once("lang:" .. id, function(done)
-    -- Fast path: everything already present (the common case after day one).
-    local missing_tools = {}
-    for _, t in ipairs(L.tools) do
-      if not tool_ok(t) then table.insert(missing_tools, t) end
-    end
-    local missing_ts = #ts_missing(L.ts) > 0
-    local need_jdk = false
-    if L.jdk and not lsp_extra.jdtls then
-      local found, home = jdk21_local()
-      if found then lsp_extra.jdtls = jdtls_env(home) else need_jdk = true end
-    end
-
-    if #missing_tools == 0 and not missing_ts and not need_jdk then
-      enable_servers(L)
-      P.ready[id] = true
-      return done(true)
-    end
-
-    notify(("Preparing %s tooling… (first use only)"):format(L.label))
-    -- The same on the statusline until the end: other plugins' progress
-    -- messages soon replace the line above, but nothing overwrites ours.
-    local mark = ("Preparing %s…"):format(L.label)
-    busy(mark, true)
-    -- Two independent tracks: the language server starts the moment its
-    -- tools are in place, without waiting for parsers to download and build.
-    local jobs = {}
-    for _, t in ipairs(missing_tools) do
-      table.insert(jobs, function(cb) ensure_tool(t, cb) end)
-    end
-    if need_jdk then
-      table.insert(jobs, function(cb)
-        ensure_jdk21(function(ok, err, home)
-          if ok then
-            lsp_extra.jdtls = jdtls_env(home)
-            return cb(true)
-          end
-          cb(false, "JDK 21: " .. tostring(err))
-        end)
-      end)
-    end
-
-    local tracks = {
-      function(cb)
-        all(jobs, function(results) vim.schedule(function() enable_servers(L); cb(true, results) end) end)
-      end,
-      function(cb)
-        if not missing_ts then return cb(true, {}) end
-        ensure_parsers(L.ts, function(ok, why)
-          vim.schedule(function() restart_highlighting(L); cb(true, { { ok = ok, why = why } }) end)
-        end)
-      end,
-    }
-
-    -- `all` hands each track's second value back as `why`: here, its results.
-    all(tracks, function(track_results)
-      vim.schedule(function()
-        local problems = {}
-        for _, tr in ipairs(track_results) do
-          for _, r in ipairs(tr.why or {}) do
-            if not r.ok and r.why then table.insert(problems, r.why) end
-          end
-        end
-        busy(mark, false)
-        P.ready[id] = true
-        P.failed[id] = #problems > 0 and problems or nil
-        if #problems == 0 then
-          notify(("%s is ready."):format(L.label))
-        else
-          -- One line only: a multi-line notice would trigger the hit-enter prompt.
-          notify(("%s is partly ready (%d issue%s) — :Longhand doctor explains."):format(
-            L.label, #problems, #problems > 1 and "s" or ""), vim.log.levels.WARN)
-        end
-        done(#problems == 0)
-      end)
-    end)
-  end, opts.cb or function() end)
-end
-
--- Every buffer that gets a filetype gets highlighting at once (when a parser
--- is already there) and, in the background, whatever else its language needs.
-vim.api.nvim_create_autocmd("FileType", {
-  group = vim.api.nvim_create_augroup("longhand_provision", { clear = true }),
-  callback = function(ev)   -- ev.buf: the buffer; ev.match: its new filetype
-    if vim.bo[ev.buf].buftype ~= "" then return end   -- "" = a normal file buffer
-    local id = FT_LANG[ev.match]
-    -- Scheduled so that ftplugin/indent scripts, which run after us, cannot
-    -- overwrite the Tree-sitter indentexpr.
-    vim.schedule(function()
-      ts_start(ev.buf)
-      if id then ensure_lang(id) end
-    end)
-  end,
-})
-
--- fzf-lua drives the external program fzf. Normally :Longhand sync has fetched
--- it, but it can still be missing: a download that failed, or an init.lua
--- copied into place by hand, whose first start fetches it in the background
--- (just below). fzf-lua would then stop with a stack trace, so every
--- fuzzy-finder key goes through with_fzf: with fzf present it simply runs;
--- otherwise it says why in one line, starts or joins the download, and
--- reports once when that ends.
-local fzf_waiting = false   -- a "ready / failed" report is already queued
-local function with_fzf(fn)
-  if exe("fzf") then return fn() end
-  local running = inflight["portable:fzf"] ~= nil   -- see once(): keys of running jobs
-  notify(running and "fzf is still downloading; try again in a moment."
-    or "fzf is missing; downloading it now …", vim.log.levels.WARN)
-  if fzf_waiting then return end
-  fzf_waiting = true
-  ensure_portable("fzf", function(ok)
-    fzf_waiting = false
-    if ok then notify("fzf is ready.")
-    -- Kept to one line (no "Press ENTER" prompt); the cause is almost always
-    -- the network, and the next press of the key simply tries again.
-    else notify("fzf could not be downloaded; press the key again to retry.", vim.log.levels.ERROR) end
-  end)
-end
--- A key's right-hand side: run ":FzfLua <sub>" through the guard above.
-local function fzf_cmd(sub)
-  return function() with_fzf(function() vim.cmd("FzfLua " .. sub) end) end
-end
-
--- Opening a file from the finder. fzf-lua switches to the buffer through an
--- API call, where Neovim cannot ask the E325 question of an existing swap
--- file: the prompt shows one line and the file does not open. So a file that
--- has a swap file is opened with :edit instead, once the finder is gone,
--- where the full question appears; everything else is fzf-lua's own action.
-local function has_swap(path)
-  -- Already open here: no question to ask. Compared by the exact name, as
-  -- bufnr() matches parts of names and fzf-lua's preview buffers carry the
-  -- file's path in theirs.
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == path then return false end
-  end
-  -- Where Neovim would put this file's swap file ('directory'): a name
-  -- ending in // holds the full path with / turned into %; "." is the
-  -- file's own directory, as .name.swp. (swapfilelist() gets the paths of
-  -- a // directory wrong in 0.12, so they are built here.)
-  for _, dir in ipairs(vim.split(vim.o.directory, ",", { trimempty = true })) do
-    local pattern
-    if dir == "." then
-      pattern = vim.fs.dirname(path) .. "/." .. vim.fs.basename(path) .. ".sw?"
-    elseif dir:sub(-2) == "//" then
-      pattern = vim.fn.expand(dir:sub(1, -3)) .. "/" .. path:gsub("/", "%%") .. ".sw?"
-    else
-      pattern = vim.fn.expand(dir) .. "/" .. vim.fs.basename(path) .. ".sw?"
-    end
-    for _, sw in ipairs(vim.fn.glob(pattern, true, true)) do
-      if not vim.fn.swapinfo(sw).error then return true end
-    end
-  end
-  return false
-end
-local function finder_open(selected, opts)
-  local actions = require("fzf-lua.actions")
-  if #selected == 1 then
-    local entry = require("fzf-lua.path").entry_to_file(selected[1], opts)
-    local path = entry.path and not entry.uri and vim.fn.fnamemodify(entry.path, ":p")
-    if path and has_swap(path) then
-      vim.schedule(function()
-        -- The E325 message counts as an error even when the file opens, so
-        -- success is judged by the buffer shown afterwards.
-        pcall(vim.cmd.edit, vim.fn.fnameescape(path))
-        if vim.api.nvim_buf_get_name(0) == path and (entry.line or 0) > 0 then
-          pcall(vim.api.nvim_win_set_cursor, 0, { entry.line, math.max(0, (entry.col or 1) - 1) })
-        end
-      end)
+  -- Run `work(done)` once per key, however many callers ask at the same time;
+  -- every caller's callback receives the same result.
+  local inflight = {}
+  local function once(key, work, cb)
+    if inflight[key] then
+      table.insert(inflight[key], cb)
       return
     end
+    inflight[key] = { cb }
+    work(function(...)
+      local waiters = inflight[key]
+      inflight[key] = nil
+      -- pack_len/unpack_len keep the arguments exactly, nil holes included
+      -- (a plain {...} would lose a trailing nil).
+      local args = vim.F.pack_len(...)
+      for _, f in ipairs(waiters) do
+        vim.schedule(function() f(vim.F.unpack_len(args)) end)
+      end
+    end)
   end
-  return actions.file_edit_or_qf(selected, opts)
-end
 
--- Core command-line tools are fetched quietly shortly after startup.
-vim.api.nvim_create_autocmd("VimEnter", {
-  once = true,
-  callback = function()
-    if not SETTINGS.auto_install or HEADLESS then return end
-    vim.defer_fn(function()
-      for name in pairs(PORTABLE) do ensure_portable(name, function() end) end
-    end, 1500)
-  end,
-})
+  -- Callbacks from vim.system and friends arrive in a "fast" context where most
+  -- of the editor API is off limits; this hops back onto the main loop.
+  local function main(fn) return vim.schedule_wrap(fn) end
+
+  -- A tiny parallel join: start every job, call `done(results)` when all finish.
+  local function all(jobs, done)
+    local n, results = #jobs, {}
+    if n == 0 then return done(results) end
+    for i, job in ipairs(jobs) do
+      job(function(ok, why)
+        results[i] = { ok = ok, why = why }
+        n = n - 1
+        if n == 0 then done(results) end
+      end)
+    end
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9a. System dependencies — the only things we cannot fetch ourselves
+  -- ---------------------------------------------------------------------------
+  local function python_cmd() return exe("python3") and "python3" or (exe("python") and "python") or nil end
+
+  local SYSDEPS = {
+    cc = {
+      what = "a C compiler (Tree-sitter builds its parsers with it)",
+      ok = function() return exe("cc") or exe("gcc") or exe("clang") or exe("cl") end,
+      apt = "build-essential", mac = "xcode-select --install", win = "winget install -e --id LLVM.LLVM",
+    },
+    git = {
+      what = "git", ok = function() return exe("git") end,
+      apt = "git", mac = "xcode-select --install", win = "winget install -e --id Git.Git",
+    },
+    curl = { what = "curl", ok = function() return exe("curl") end, apt = "curl" },
+    unzip = { what = "unzip (Mason unpacks .zip releases)", ok = function() return IS_WIN or exe("unzip") end, apt = "unzip" },
+    venv = {
+      what = "python3-venv (Mason installs Python tools into private venvs)",
+      ok = function(self)
+        if self.cached then return true end
+        local py = python_cmd()
+        self.cached = py ~= nil and vim.system({ py, "-c", "import ensurepip, venv" }):wait().code == 0
+        return self.cached
+      end,
+      apt = "python3-venv",
+    },
+  }
+
+  local function sysdep_command(dep)
+    if OS == "linux" then
+      if dep.apt and exe("apt-get") then return "sudo apt-get install -y " .. dep.apt end
+      return nil
+    end
+    return OS == "mac" and dep.mac or dep.win
+  end
+
+  -- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
+  local function float_term(cmd, title, on_exit)
+    -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = "wipe"   -- closing the window also frees the buffer
+    local w = math.min(110, math.floor(vim.o.columns * 0.85))
+    local h = math.min(30, math.floor(vim.o.lines * 0.6))
+    -- nvim_open_win(buf, enter, config): relative = "editor" makes a floating
+    -- window, placed by row/col; enter = true moves the cursor into it.
+    local win = vim.api.nvim_open_win(buf, true, {
+      relative = "editor", width = w, height = h,
+      row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
+      border = "rounded", title = " " .. title .. " ", title_pos = "center",
+    })
+    -- When the terminal's buffer goes away (the key Neovim closes an ended
+    -- terminal with), the float must go too. Neovim keeps a window open if the
+    -- buffer was the last one in the buffer list (the start screen and this
+    -- float are both unlisted) and gives it a new empty buffer instead; that
+    -- window is closed here and the empty buffer dropped.
+    vim.api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = function()
+      vim.schedule(function()
+        if not vim.api.nvim_win_is_valid(win) then return end
+        local left = vim.api.nvim_win_get_buf(win)
+        pcall(vim.api.nvim_win_close, win, true)
+        if left ~= buf and vim.api.nvim_buf_is_valid(left) and vim.api.nvim_buf_get_name(left) == ""
+          and not vim.bo[left].modified and vim.api.nvim_buf_line_count(left) == 1
+          and vim.api.nvim_buf_get_lines(left, 0, 1, false)[1] == "" and #vim.fn.win_findbuf(left) == 0 then
+          pcall(vim.api.nvim_buf_delete, left, { force = true })
+        end
+      end)
+    end })
+    -- jobstart with term = true runs cmd in a terminal inside the current
+    -- buffer (the float), so prompts such as sudo's password work there.
+    vim.fn.jobstart(cmd, {
+      term = true,
+      on_exit = function(_, code)
+        vim.schedule(function()
+          -- Neovim closes an ended terminal on any key, but only in Terminal
+          -- mode; <Esc> or a mouse click leaves it. So once the program has
+          -- ended, q or <Esc> in Normal mode closes the window too, and so does
+          -- moving to another window. While it runs nothing closes it: i
+          -- returns to the program.
+          if vim.api.nvim_buf_is_valid(buf) then
+            local function close()
+              if vim.api.nvim_win_is_valid(win) then pcall(vim.api.nvim_win_close, win, true) end
+            end
+            for _, key in ipairs({ "q", "<Esc>" }) do
+              vim.keymap.set("n", key, close, { buffer = buf, nowait = true, desc = "Close this window" })
+            end
+            vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true,
+              callback = function() vim.schedule(close) end })
+          end
+          on_exit(code)
+        end)
+      end,
+    })
+    vim.cmd.startinsert()   -- Terminal mode: keys go to the program
+  end
+
+  -- Offer to install a missing system dependency. Nothing runs without consent;
+  -- in headless mode we can only print the command.
+  local function offer_sysdep(key, cb)
+    local dep = SYSDEPS[key]
+    if dep:ok() then return cb(true) end
+    once("sysdep:" .. key, function(done)
+      local cmd = sysdep_command(dep)
+      if P.offered[key] or HEADLESS or not cmd then
+        if not P.offered[key] then
+          notify(("Missing %s.%s"):format(dep.what, cmd and ("\nInstall with:  " .. cmd) or
+            "\nInstall it with your system package manager, then run :Longhand install."), vim.log.levels.WARN)
+        end
+        P.offered[key] = true
+        return done(false, "missing " .. dep.what)
+      end
+      P.offered[key] = true
+      -- vim.ui.select(items, opts, on_choice) shows a menu (Neovim's own: a
+      -- numbered list); on_choice(item, index) gets nil when it is dismissed.
+      vim.ui.select({ "Install now (opens a terminal)", "Show me the command", "Not now" }, {
+        prompt = "Longhand needs " .. dep.what .. ":",
+      }, function(_, idx)
+        if idx == 1 then
+          float_term(cmd, "Installing " .. key, function(code)
+            if code == 0 and dep:ok() then
+              record("system-packages.tsv", OS, dep.apt or key, cmd)
+              notify("Installed " .. dep.what .. ".")
+              done(true)
+            else
+              done(false, "installing " .. dep.what .. " failed")
+            end
+          end)
+        else
+          if idx == 2 then notify("Run this yourself, then :Longhand install\n  " .. cmd) end
+          done(false, "missing " .. dep.what)
+        end
+      end)
+    end, cb)
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9b. Downloads — plain curl + tar, available on all three platforms
+  --     (Windows 10+ ships both, and its tar unpacks .zip as well).
+  -- ---------------------------------------------------------------------------
+  local function download_and_extract(url, dest, opts, cb)
+    opts = opts or {}
+    local file = joinpath(DIR.dl, opts.name or url:match("[^/?]+$") or "download")
+    vim.fn.delete(dest, "rf")
+    vim.fn.mkdir(dest, "p")
+    -- Asynchronous: vim.system returns at once; main() brings the callback back
+    -- onto the main loop when curl ends, then tar runs the same way.
+    vim.system(curl("-o", file, url), {}, main(function(r)
+      if r.code ~= 0 then return cb(false, "download failed: " .. url) end
+      local args = { "tar", "-xf", file, "-C", dest }
+      if opts.strip then table.insert(args, "--strip-components=" .. opts.strip) end
+      vim.system(args, {}, main(function(t)
+        os.remove(file)
+        if t.code == 0 then return cb(true) end
+        cb(false, "extracting failed: " .. (t.stderr or ""))
+      end))
+    end))
+  end
+
+  -- Resolve the newest release tag of a GitHub repository through the
+  -- /releases/latest redirect: no API token, no rate limit.
+  local function github_latest(repo, cb)
+    vim.system(curl("-I", "-o", NULL_DEV, "-w", "%{url_effective}",
+      SETTINGS.github .. "/" .. repo .. "/releases/latest"), { text = true }, main(function(r)
+      cb(r.code == 0 and r.stdout:match("/releases/tag/([^/%s]+)%s*$") or nil)
+    end))
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9c. Portable command-line tools (fuzzy finding and grepping)
+  -- ---------------------------------------------------------------------------
+  local PLATFORM = OS .. "_" .. ARCH
+  local PORTABLE = {
+    rg = {
+      repo = "BurntSushi/ripgrep", pin = "14.1.1", tag = function(v) return v end,
+      asset = function(v)
+        local t = ({ linux_x64 = "x86_64-unknown-linux-musl", linux_arm64 = "aarch64-unknown-linux-gnu",
+          mac_x64 = "x86_64-apple-darwin", mac_arm64 = "aarch64-apple-darwin", win_x64 = "x86_64-pc-windows-msvc" })[PLATFORM]
+        return t and ("ripgrep-%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
+      end,
+    },
+    fd = {
+      repo = "sharkdp/fd", pin = "10.2.0", tag = function(v) return "v" .. v end,
+      asset = function(v)
+        local t = ({ linux_x64 = "x86_64-unknown-linux-musl", linux_arm64 = "aarch64-unknown-linux-musl",
+          mac_x64 = "x86_64-apple-darwin", mac_arm64 = "aarch64-apple-darwin", win_x64 = "x86_64-pc-windows-msvc" })[PLATFORM]
+        return t and ("fd-v%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
+      end,
+    },
+    fzf = {
+      repo = "junegunn/fzf", pin = "0.65.2", tag = function(v) return "v" .. v end,
+      asset = function(v)
+        local t = ({ linux_x64 = "linux_amd64", linux_arm64 = "linux_arm64", mac_x64 = "darwin_amd64",
+          mac_arm64 = "darwin_arm64", win_x64 = "windows_amd64" })[PLATFORM]
+        return t and ("fzf-%s-%s.%s"):format(v, t, IS_WIN and "zip" or "tar.gz")
+      end,
+    },
+  }
+
+  local function ensure_portable(name, cb)
+    if exe(name) then return cb(true) end
+    local spec = PORTABLE[name]
+    once("portable:" .. name, function(done)
+      busy(name, true)
+      local function fetch(version, fallback)
+        local asset = spec.asset(version)
+        if not asset then busy(name, false); return done(false, name .. ": no build for " .. PLATFORM) end
+        local url = ("%s/%s/releases/download/%s/%s"):format(SETTINGS.github, spec.repo, spec.tag(version), asset)
+        local tmp = joinpath(DIR.dl, name .. "-unpack")
+        download_and_extract(url, tmp, {}, function(ok, why)
+          if not ok then
+            if fallback then return fetch(fallback) end
+            busy(name, false)
+            return done(false, why)
+          end
+          local found = vim.fs.find(name .. EXE, { path = tmp, type = "file", limit = 1 })[1]
+          if found then
+            local target = joinpath(DIR.bin, name .. EXE)
+            os.remove(target)
+            uv.fs_rename(found, target)
+            uv.fs_chmod(target, 493)   -- 0755
+          end
+          vim.fn.delete(tmp, "rf")
+          busy(name, false)
+          done(found ~= nil, not found and (name .. ": binary not found in archive") or nil)
+        end)
+      end
+      github_latest(spec.repo, function(tag)
+        local latest = tag and tag:gsub("^v", "")
+        if latest and latest ~= spec.pin then fetch(latest, spec.pin) else fetch(spec.pin) end
+      end)
+    end, cb)
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9d. Runtimes that tooling needs but your projects may not
+  -- ---------------------------------------------------------------------------
+  local function cmd_major_version(cmd, pattern)
+    if not exe(cmd[1]) then return nil end
+    local r = vim.system(cmd, { text = true }):wait()
+    local out = (r.stdout or "") .. (r.stderr or "")
+    return tonumber(out:match(pattern) or "")
+  end
+
+  -- Node.js — powers most web-flavoured language servers. A system Node of
+  -- version 18 or newer is used as is; otherwise a portable LTS build is
+  -- unpacked into the sandbox and put on PATH for this Neovim only.
+  local NODE_DIR = joinpath(DIR.runtimes, "node")
+  local NODE_BIN = IS_WIN and NODE_DIR or joinpath(NODE_DIR, "bin")
+  if vim.fn.executable(joinpath(NODE_BIN, "node" .. EXE)) == 1 then path_add(NODE_BIN, true) end
+
+  local function ensure_node(cb)
+    local major = cmd_major_version({ "node", "--version" }, "^v(%d+)")
+    if major and major >= 18 and exe("npm") then return cb(true) end
+    once("runtime:node", function(done)
+      busy("node", true)
+      vim.system(curl(SETTINGS.node_dist .. "/index.json"), { text = true }, main(function(r)
+        local ok, index = pcall(vim.json.decode, r.stdout or "")
+        local version
+        if ok and type(index) == "table" then
+          for _, rel in ipairs(index) do
+            if rel.lts then version = rel.version; break end
+          end
+        end
+        local plat = ({ linux_x64 = "linux-x64", linux_arm64 = "linux-arm64", mac_x64 = "darwin-x64",
+          mac_arm64 = "darwin-arm64", win_x64 = "win-x64" })[PLATFORM]
+        if not version or not plat then
+          busy("node", false)
+          return done(false, "cannot reach " .. SETTINGS.node_dist .. " to fetch Node.js")
+        end
+        local url = ("%s/%s/node-%s-%s.%s"):format(SETTINGS.node_dist, version, version, plat, IS_WIN and "zip" or "tar.gz")
+        download_and_extract(url, NODE_DIR, { strip = 1 }, function(okx, why)
+          busy("node", false)
+          if okx then path_add(NODE_BIN, true) end
+          done(okx, why)
+        end)
+      end))
+    end, cb)
+  end
+
+  -- JDK 21+ — jdtls refuses anything older. Your projects may still build with
+  -- Java 8 or 17: this JDK is handed to jdtls alone (via JAVA_HOME in its
+  -- environment) and never appears on your PATH.
+  local JDK_DIR = joinpath(DIR.runtimes, "jdk21")
+  local function jdk_home_from(dir)
+    local home = OS == "mac" and joinpath(dir, "Contents", "Home") or dir
+    return vim.fn.executable(joinpath(home, "bin", "java" .. EXE)) == 1 and home or nil
+  end
+  local function java_major(java)
+    return cmd_major_version({ java, "-version" }, 'version "1%.(%d+)') -- 1.8 style
+      or cmd_major_version({ java, "-version" }, 'version "(%d+)')
+  end
+
+  -- Find a usable JDK 21+ without downloading anything.
+  -- Returns found (boolean) and the JAVA_HOME to hand to jdtls (nil = PATH's java).
+  local function jdk21_local()
+    local jh = vim.env.JAVA_HOME
+    if jh and (java_major(joinpath(jh, "bin", "java" .. EXE)) or 0) >= 21 then return true, jh end
+    local home = jdk_home_from(JDK_DIR)
+    if home then return true, home end
+    if (java_major("java") or 0) >= 21 then return true, nil end
+    return false, nil
+  end
+
+  -- cb(ok, err, java_home)
+  local function ensure_jdk21(cb)
+    local found, home = jdk21_local()
+    if found then return cb(true, nil, home) end
+    once("runtime:jdk21", function(done)
+      busy("jdk21", true)
+      local os_name = ({ linux = "linux", mac = "mac", win = "windows" })[OS]
+      local url = ("%s/v3/binary/latest/21/ga/%s/%s/jdk/hotspot/normal/eclipse"):format(
+        SETTINGS.adoptium_api, os_name, ARCH == "arm64" and "aarch64" or "x64")
+      download_and_extract(url, JDK_DIR, { strip = 1, name = IS_WIN and "jdk21.zip" or "jdk21.tar.gz" }, function(ok, why)
+        busy("jdk21", false)
+        local h = ok and jdk_home_from(JDK_DIR) or nil
+        if h then return done(true, nil, h) end
+        done(false, why or "JDK 21 unpacked but no java binary inside")
+      end)
+    end, cb)
+  end
+
+  local function jdtls_env(java_home)
+    if not java_home then return {} end
+    return { cmd_env = {
+      JAVA_HOME = java_home,
+      PATH = joinpath(java_home, "bin") .. PATH_SEP .. (vim.env.PATH or ""),
+    } }
+  end
+
+  -- Runtimes an installer needs. Toolchains you write code with (Go, Cargo,
+  -- PHP, Python) are yours to install; we only check for them.
+  local function ensure_runtime(need, cb)
+    if not need then return cb(true) end
+    if need == Languages.NODE then return ensure_node(cb) end
+    if need == Languages.PY then
+      if not python_cmd() then return cb(false, "Python 3 is not installed") end
+      if OS == "linux" then return offer_sysdep("venv", cb) end
+      return cb(true)
+    end
+    local bin = ({ go = "go", cargo = "cargo", php = "php" })[need]
+    if exe(bin) then return cb(true) end
+    cb(false, ("the %s toolchain is not installed"):format(bin))
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9e. Mason — language servers, formatters and debug adapters
+  -- ---------------------------------------------------------------------------
+  local mason_refreshed, mason_offline = false, false
+  local function mason_registry(cb)
+    local ok, reg = pcall(require, "mason-registry")
+    if not ok then return cb(nil) end
+    if mason_refreshed then return cb(reg) end
+    once("mason:refresh", function(done)
+      -- mason-registry is Mason's catalogue of packages; refresh() downloads
+      -- the current one (from api.github.com) and calls back.
+      reg.refresh(main(function(success)
+        mason_refreshed = true
+        mason_offline = not success
+        done(reg)
+      end))
+    end, cb)
+  end
+
+  local function mason_install(name, cb)
+    mason_registry(function(reg)
+      if not reg then return cb(false, "mason.nvim is not available") end
+      local ok, pkg = pcall(reg.get_package, name)
+      if not ok then
+        return cb(false, mason_offline
+          and ("the Mason registry could not be downloaded (network or proxy?) — needed for " .. name)
+          or ("unknown Mason package " .. name))
+      end
+      -- Language tools are not part of a generation: whatever is installed
+      -- stays, and a missing one is installed at Mason's latest version.
+      if pkg:is_installed() then return cb(true) end
+      once("mason:" .. name, function(done)
+        busy(name, true)
+        local function finish(success, err)
+          busy(name, false)
+          done(success, not success and (name .. ": " .. tostring(err)) or nil)
+        end
+        -- A Mason package is an object: pkg:install(opts, cb) installs it,
+        -- pkg:once(event, fn) waits for one that is already being installed.
+        if pkg:is_installing() then
+          pkg:once("install:success", main(function() finish(true) end))
+          pkg:once("install:failed", main(function(e) finish(false, e) end))
+        else
+          pkg:install({}, main(function(success, result) finish(success, result) end))
+        end
+      end, cb)
+    end)
+  end
+
+  local function tool_ok(t)
+    if not exe(t.bin) then return false end
+    return not t.probe or t.probe()
+  end
+
+  local function ensure_tool(t, cb)
+    if tool_ok(t) then return cb(true) end
+    ensure_runtime(t.needs, function(ok, why)
+      if not ok then return cb(false, t.bin .. ": " .. why) end
+      mason_install(t.mason, function(installed, err)
+        if installed then return cb(true) end
+        -- Some Mason packages have no build for this machine (clangd on Linux
+        -- arm64, for example): the system package manager is the fallback.
+        if t.apt and OS == "linux" then
+          SYSDEPS["pkg:" .. t.bin] = SYSDEPS["pkg:" .. t.bin] or
+            { what = t.bin, ok = function() return exe(t.bin) end, apt = t.apt }
+          return offer_sysdep("pkg:" .. t.bin, function(sys_ok) cb(sys_ok, not sys_ok and err or nil) end)
+        end
+        cb(false, err)
+      end)
+    end)
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9f. Tree-sitter parsers
+  -- ---------------------------------------------------------------------------
+  local function ts_installed()
+    local ok, nts = pcall(require, "nvim-treesitter")
+    if not ok then return {} end
+    local set = {}
+    for _, l in ipairs(nts.get_installed("parsers")) do set[l] = true end
+    return set
+  end
+
+  -- Start Tree-sitter highlighting (and its experimental indent, when the
+  -- language has an indent query) for a buffer, if a parser is available.
+  local function ts_start(buf)
+    if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then return end
+    local ft = vim.bo[buf].filetype
+    local lang = vim.treesitter.language.get_lang(ft) or ft
+    -- vim.treesitter.start(buf, lang): highlight this buffer from the parser's
+    -- syntax tree (fails, harmlessly, when the parser is not installed).
+    if not pcall(vim.treesitter.start, buf, lang) then return end
+    if vim.treesitter.query.get(lang, "indents") and package.loaded["nvim-treesitter"] then
+      -- 'indentexpr' is evaluated as Vimscript; v:lua.<expr> calls Lua from there.
+      vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+    end
+    -- Folds that follow the syntax (zM closes them all, zo opens one, zR all),
+    -- open to start with. Set for this buffer in each window showing it
+    -- (vim.wo[0][0]), never globally: a diff window folds by itself and is left
+    -- alone. The folded line keeps Neovim's "+-- 12 lines: …": with foldtext ""
+    -- (the line in its colours) a window later put in diff mode would show its
+    -- folds unlike the other side's, as no event tells when diff mode begins.
+    if SETTINGS.fold then
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.api.nvim_win_call(win, function()
+          if vim.wo.diff then return end
+          local wo = vim.wo[0][0]
+          wo.foldmethod, wo.foldexpr, wo.foldlevel = "expr", "v:lua.vim.treesitter.foldexpr()", 99
+        end)
+      end
+    end
+  end
+
+  -- Parsers from `langs` that nvim-treesitter offers but are not installed yet.
+  local ts_available
+  local function ts_missing(langs)
+    local ok, nts = pcall(require, "nvim-treesitter")
+    if not ok then return {} end
+    if not ts_available then
+      ts_available = {}
+      for _, l in ipairs(nts.get_available()) do ts_available[l] = true end
+    end
+    local have, missing = ts_installed(), {}
+    for _, l in ipairs(langs or {}) do
+      if ts_available[l] and not have[l] then table.insert(missing, l) end
+    end
+    return missing
+  end
+
+  local function ensure_parsers(langs, cb)
+    local ok, nts = pcall(require, "nvim-treesitter")
+    if not ok then return cb(false, "nvim-treesitter is not available") end
+    local missing = ts_missing(langs)
+    if #missing == 0 then return cb(true) end
+    offer_sysdep("cc", function(cc_ok, why)
+      if not cc_ok then return cb(false, "parsers: " .. why) end
+      ensure_tool({ bin = "tree-sitter", mason = "tree-sitter-cli" }, function(cli_ok, cli_why)
+        if not cli_ok then return cb(false, "parsers: " .. tostring(cli_why)) end
+        once("parsers:" .. table.concat(missing, ","), function(done)
+          busy("parsers", true)
+          -- The tree-sitter CLI keeps a lock directory under $XDG_CACHE_HOME;
+          -- point it into the sandbox while it runs.
+          local saved_cache = vim.env.XDG_CACHE_HOME
+          vim.env.XDG_CACHE_HOME = DIR.xdg
+          nts.install(missing):await(main(function(err, success)
+            vim.env.XDG_CACHE_HOME = saved_cache
+            busy("parsers", false)
+            if not err and success ~= false then return done(true) end
+            done(false, "parsers: " .. (err and tostring(err) or "download or build failed (details in :messages)"))
+          end))
+        end, cb)
+      end)
+    end)
+  end
+
+  -- ---------------------------------------------------------------------------
+  -- 9g. Bringing a language to life
+  -- ---------------------------------------------------------------------------
+  local lsp_extra = {}   -- per-server config set at provisioning time (e.g. jdtls JAVA_HOME)
+
+  local function enable_servers(L)
+    local enabled_any = false
+    for _, server in ipairs(L.lsp) do
+      local ready = true
+      for _, t in ipairs(L.tools) do
+        if t.server == server and not exe(t.bin) then ready = false end
+      end
+      -- vim.lsp.config(name, cfg) merges settings into a server's definition
+      -- (nvim-lspconfig ships the defaults as lsp/<name>.lua); vim.lsp.enable(name)
+      -- starts it automatically for every buffer of its filetypes.
+      if ready and not vim.lsp.is_enabled(server) then
+        if lsp_extra[server] then vim.lsp.config(server, lsp_extra[server]) end
+        vim.lsp.enable(server)
+        enabled_any = true
+      end
+    end
+    if not enabled_any then return end
+    -- vim.lsp.enable() attaches to already-open buffers only once startup is
+    -- over; we may be called earlier, so knock on those buffers ourselves.
+    local fts = {}
+    for _, ft in ipairs(L.ft) do fts[ft] = true end
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(buf) and fts[vim.bo[buf].filetype] then
+        -- nvim_exec_autocmds fires an event by hand: here FileType, only for
+        -- the autocmds vim.lsp.enable registered (group "nvim.lsp.enable").
+        pcall(vim.api.nvim_exec_autocmds, "FileType", { group = "nvim.lsp.enable", buffer = buf })
+      end
+    end
+  end
+
+  local function restart_highlighting(L)
+    local fts = {}
+    for _, ft in ipairs(L.ft) do fts[ft] = true end
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(buf) and fts[vim.bo[buf].filetype] then ts_start(buf) end
+    end
+  end
+
+  -- Provision one language: parsers, tools, runtimes, then enable its servers.
+  -- Safe to call repeatedly; after the first success it is (nearly) free.
+  local function ensure_lang(id, opts)
+    opts = opts or {}
+    local L = Languages.LANGS[id]
+    if not L or (P.ready[id] and not opts.force) then return end
+    if not SETTINGS.auto_install and not opts.force then
+      enable_servers(L)
+      return
+    end
+    once("lang:" .. id, function(done)
+      -- Fast path: everything already present (the common case after day one).
+      local missing_tools = {}
+      for _, t in ipairs(L.tools) do
+        if not tool_ok(t) then table.insert(missing_tools, t) end
+      end
+      local missing_ts = #ts_missing(L.ts) > 0
+      local need_jdk = false
+      if L.jdk and not lsp_extra.jdtls then
+        local found, home = jdk21_local()
+        if found then lsp_extra.jdtls = jdtls_env(home) else need_jdk = true end
+      end
+
+      if #missing_tools == 0 and not missing_ts and not need_jdk then
+        enable_servers(L)
+        P.ready[id] = true
+        return done(true)
+      end
+
+      notify(("Preparing %s tooling… (first use only)"):format(L.label))
+      -- The same on the statusline until the end: other plugins' progress
+      -- messages soon replace the line above, but nothing overwrites ours.
+      local mark = ("Preparing %s…"):format(L.label)
+      busy(mark, true)
+      -- Two independent tracks: the language server starts the moment its
+      -- tools are in place, without waiting for parsers to download and build.
+      local jobs = {}
+      for _, t in ipairs(missing_tools) do
+        table.insert(jobs, function(cb) ensure_tool(t, cb) end)
+      end
+      if need_jdk then
+        table.insert(jobs, function(cb)
+          ensure_jdk21(function(ok, err, home)
+            if ok then
+              lsp_extra.jdtls = jdtls_env(home)
+              return cb(true)
+            end
+            cb(false, "JDK 21: " .. tostring(err))
+          end)
+        end)
+      end
+
+      local tracks = {
+        function(cb)
+          all(jobs, function(results) vim.schedule(function() enable_servers(L); cb(true, results) end) end)
+        end,
+        function(cb)
+          if not missing_ts then return cb(true, {}) end
+          ensure_parsers(L.ts, function(ok, why)
+            vim.schedule(function() restart_highlighting(L); cb(true, { { ok = ok, why = why } }) end)
+          end)
+        end,
+      }
+
+      -- `all` hands each track's second value back as `why`: here, its results.
+      all(tracks, function(track_results)
+        vim.schedule(function()
+          local problems = {}
+          for _, tr in ipairs(track_results) do
+            for _, r in ipairs(tr.why or {}) do
+              if not r.ok and r.why then table.insert(problems, r.why) end
+            end
+          end
+          busy(mark, false)
+          P.ready[id] = true
+          P.failed[id] = #problems > 0 and problems or nil
+          if #problems == 0 then
+            notify(("%s is ready."):format(L.label))
+          else
+            -- One line only: a multi-line notice would trigger the hit-enter prompt.
+            notify(("%s is partly ready (%d issue%s) — :Longhand doctor explains."):format(
+              L.label, #problems, #problems > 1 and "s" or ""), vim.log.levels.WARN)
+          end
+          done(#problems == 0)
+        end)
+      end)
+    end, opts.cb or function() end)
+  end
+
+  -- Every buffer that gets a filetype gets highlighting at once (when a parser
+  -- is already there) and, in the background, whatever else its language needs.
+  vim.api.nvim_create_autocmd("FileType", {
+    group = vim.api.nvim_create_augroup("longhand_provision", { clear = true }),
+    callback = function(ev)   -- ev.buf: the buffer; ev.match: its new filetype
+      if vim.bo[ev.buf].buftype ~= "" then return end   -- "" = a normal file buffer
+      local id = Languages.FT_LANG[ev.match]
+      -- Scheduled so that ftplugin/indent scripts, which run after us, cannot
+      -- overwrite the Tree-sitter indentexpr.
+      vim.schedule(function()
+        ts_start(ev.buf)
+        if id then ensure_lang(id) end
+      end)
+    end,
+  })
+
+  -- fzf-lua drives the external program fzf. Normally :Longhand sync has fetched
+  -- it, but it can still be missing: a download that failed, or an init.lua
+  -- copied into place by hand, whose first start fetches it in the background
+  -- (just below). fzf-lua would then stop with a stack trace, so every
+  -- fuzzy-finder key goes through with_fzf: with fzf present it simply runs;
+  -- otherwise it says why in one line, starts or joins the download, and
+  -- reports once when that ends.
+  local fzf_waiting = false   -- a "ready / failed" report is already queued
+  local function with_fzf(fn)
+    if exe("fzf") then return fn() end
+    local running = inflight["portable:fzf"] ~= nil   -- see once(): keys of running jobs
+    notify(running and "fzf is still downloading; try again in a moment."
+      or "fzf is missing; downloading it now …", vim.log.levels.WARN)
+    if fzf_waiting then return end
+    fzf_waiting = true
+    ensure_portable("fzf", function(ok)
+      fzf_waiting = false
+      if ok then notify("fzf is ready.")
+      -- Kept to one line (no "Press ENTER" prompt); the cause is almost always
+      -- the network, and the next press of the key simply tries again.
+      else notify("fzf could not be downloaded; press the key again to retry.", vim.log.levels.ERROR) end
+    end)
+  end
+  -- A key's right-hand side: run ":FzfLua <sub>" through the guard above.
+  local function fzf_cmd(sub)
+    return function() with_fzf(function() vim.cmd("FzfLua " .. sub) end) end
+  end
+
+  -- Opening a file from the finder. fzf-lua switches to the buffer through an
+  -- API call, where Neovim cannot ask the E325 question of an existing swap
+  -- file: the prompt shows one line and the file does not open. So a file that
+  -- has a swap file is opened with :edit instead, once the finder is gone,
+  -- where the full question appears; everything else is fzf-lua's own action.
+  local function has_swap(path)
+    -- Already open here: no question to ask. Compared by the exact name, as
+    -- bufnr() matches parts of names and fzf-lua's preview buffers carry the
+    -- file's path in theirs.
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == path then return false end
+    end
+    -- Where Neovim would put this file's swap file ('directory'): a name
+    -- ending in // holds the full path with / turned into %; "." is the
+    -- file's own directory, as .name.swp. (swapfilelist() gets the paths of
+    -- a // directory wrong in 0.12, so they are built here.)
+    for _, dir in ipairs(vim.split(vim.o.directory, ",", { trimempty = true })) do
+      local pattern
+      if dir == "." then
+        pattern = vim.fs.dirname(path) .. "/." .. vim.fs.basename(path) .. ".sw?"
+      elseif dir:sub(-2) == "//" then
+        pattern = vim.fn.expand(dir:sub(1, -3)) .. "/" .. path:gsub("/", "%%") .. ".sw?"
+      else
+        pattern = vim.fn.expand(dir) .. "/" .. vim.fs.basename(path) .. ".sw?"
+      end
+      for _, sw in ipairs(vim.fn.glob(pattern, true, true)) do
+        if not vim.fn.swapinfo(sw).error then return true end
+      end
+    end
+    return false
+  end
+  local function finder_open(selected, opts)
+    local actions = require("fzf-lua.actions")
+    if #selected == 1 then
+      local entry = require("fzf-lua.path").entry_to_file(selected[1], opts)
+      local path = entry.path and not entry.uri and vim.fn.fnamemodify(entry.path, ":p")
+      if path and has_swap(path) then
+        vim.schedule(function()
+          -- The E325 message counts as an error even when the file opens, so
+          -- success is judged by the buffer shown afterwards.
+          pcall(vim.cmd.edit, vim.fn.fnameescape(path))
+          if vim.api.nvim_buf_get_name(0) == path and (entry.line or 0) > 0 then
+            pcall(vim.api.nvim_win_set_cursor, 0, { entry.line, math.max(0, (entry.col or 1) - 1) })
+          end
+        end)
+        return
+      end
+    end
+    return actions.file_edit_or_qf(selected, opts)
+  end
+
+  -- Core command-line tools are fetched quietly shortly after startup.
+  vim.api.nvim_create_autocmd("VimEnter", {
+    once = true,
+    callback = function()
+      if not SETTINGS.auto_install or HEADLESS then return end
+      vim.defer_fn(function()
+        for name in pairs(PORTABLE) do ensure_portable(name, function() end) end
+      end, 1500)
+    end,
+  })
+  return { python_cmd = python_cmd, ensure_runtime = ensure_runtime, mason_install = mason_install, with_fzf = with_fzf, P = P, finder_open = finder_open, fzf_cmd = fzf_cmd, inflight = inflight, ensure_lang = ensure_lang, ensure_portable = ensure_portable, PORTABLE = PORTABLE, offer_sysdep = offer_sysdep, once = once, busy = busy, main = main, all = all, float_term = float_term, SYSDEPS = SYSDEPS, sysdep_command = sysdep_command, cmd_major_version = cmd_major_version, jdk_home_from = jdk_home_from, JDK_DIR = JDK_DIR, java_major = java_major, ts_installed = ts_installed }
+end
+local Provision = require("longhand.provision")
 
 -- ============================================================================
 -- 10. LSP — native vim.lsp.config / vim.lsp.enable on nvim-lspconfig's data
 -- ============================================================================
--- nvim-lspconfig contributes only its lsp/*.lua definitions (commands, root
--- markers, settings). We override the few things that are a matter of taste.
+package.preload["longhand.lsp"] = function()
+  -- nvim-lspconfig contributes only its lsp/*.lua definitions (commands, root
+  -- markers, settings). We override the few things that are a matter of taste.
 
--- How errors and warnings from language servers are shown (:help vim.diagnostic.config).
-vim.diagnostic.config({
-  severity_sort = true,
-  virtual_text = { spacing = 2, source = "if_many" },
-  float = { border = "rounded", source = "if_many" },
-})
+  -- How errors and warnings from language servers are shown (:help vim.diagnostic.config).
+  vim.diagnostic.config({
+    severity_sort = true,
+    virtual_text = { spacing = 2, source = "if_many" },
+    float = { border = "rounded", source = "if_many" },
+  })
 
--- clangd keeps its project index in <root>/.cache/clangd. We redirect that
--- directory into the sandbox with a symlink (a junction on Windows) and hide
--- it from git through .git/info/exclude, which is never committed. Every
--- change is recorded so :Longhand uninstall can put things back exactly.
-local function git_exclude(root, rel_pattern)
-  local top = vim.fs.root(root, ".git")
-  if not top then return end
-  local gitpath = joinpath(top, ".git")
-  local st = uv.fs_stat(gitpath)
-  if st and st.type == "file" then   -- worktree or submodule: ".git" points elsewhere
-    local f = io.open(gitpath)
-    local line = f and f:read("*l") or ""
+  -- clangd keeps its project index in <root>/.cache/clangd. We redirect that
+  -- directory into the sandbox with a symlink (a junction on Windows) and hide
+  -- it from git through .git/info/exclude, which is never committed. Every
+  -- change is recorded so :Longhand uninstall can put things back exactly.
+  local function git_exclude(root, rel_pattern)
+    local top = vim.fs.root(root, ".git")
+    if not top then return end
+    local gitpath = joinpath(top, ".git")
+    local st = uv.fs_stat(gitpath)
+    if st and st.type == "file" then   -- worktree or submodule: ".git" points elsewhere
+      local f = io.open(gitpath)
+      local line = f and f:read("*l") or ""
+      if f then f:close() end
+      local dir = line:match("^gitdir:%s*(.-)%s*$")
+      if not dir then return end
+      if not dir:match("^/") and not dir:match("^%a:[/\\]") then dir = joinpath(top, dir) end
+      gitpath = dir
+    end
+    local exclude = joinpath(gitpath, "info", "exclude")
+    local sub = vim.fs.normalize(root):sub(#vim.fs.normalize(top) + 2)
+    local pattern = "/" .. (sub ~= "" and (sub .. "/") or "") .. rel_pattern
+    local f = io.open(exclude, "r")
+    local content = f and f:read("*a") or ""
     if f then f:close() end
-    local dir = line:match("^gitdir:%s*(.-)%s*$")
-    if not dir then return end
-    if not dir:match("^/") and not dir:match("^%a:[/\\]") then dir = joinpath(top, dir) end
-    gitpath = dir
+    for line in vim.gsplit(content, "\n", { plain = true }) do
+      if line == pattern then return end
+    end
+    vim.fn.mkdir(vim.fs.dirname(exclude), "p")
+    f = io.open(exclude, "a")
+    if not f then return end
+    f:write((content ~= "" and not content:match("\n$")) and "\n" or "", pattern, "\n")
+    f:close()
+    record("git-excludes.tsv", exclude, pattern)
   end
-  local exclude = joinpath(gitpath, "info", "exclude")
-  local sub = vim.fs.normalize(root):sub(#vim.fs.normalize(top) + 2)
-  local pattern = "/" .. (sub ~= "" and (sub .. "/") or "") .. rel_pattern
-  local f = io.open(exclude, "r")
-  local content = f and f:read("*a") or ""
-  if f then f:close() end
-  for line in vim.gsplit(content, "\n", { plain = true }) do
-    if line == pattern then return end
+
+  local function clangd_link_cache(root)
+    if not root or root == "" then return end
+    root = vim.fs.normalize(root)
+    local home = vim.fs.normalize(uv.os_homedir() or "")
+    if root == home or root == "/" or root:match("^%a:/?$") then return end
+    local link = joinpath(root, ".cache")
+    -- fs_lstat looks at the link itself; fs_stat would follow it to its target.
+    local st = uv.fs_lstat(link)
+    if st then
+      if st.type ~= "link" then git_exclude(root, ".cache/clangd/") end
+      return   -- a real .cache already exists (or our link does): leave it be
+    end
+    local target = joinpath(DIR.clangd, vim.fn.sha256(root):sub(1, 16))
+    vim.fn.mkdir(target, "p")
+    -- dir/junction only matter on Windows, where a junction needs no admin rights.
+    if uv.fs_symlink(target, link, { dir = true, junction = true }) then
+      record("clangd-links.tsv", link, target)
+      git_exclude(root, ".cache")   -- no trailing slash: to git a symlink is a file
+    end
   end
-  vim.fn.mkdir(vim.fs.dirname(exclude), "p")
-  f = io.open(exclude, "a")
-  if not f then return end
-  f:write((content ~= "" and not content:match("\n$")) and "\n" or "", pattern, "\n")
-  f:close()
-  record("git-excludes.tsv", exclude, pattern)
-end
 
-local function clangd_link_cache(root)
-  if not root or root == "" then return end
-  root = vim.fs.normalize(root)
-  local home = vim.fs.normalize(uv.os_homedir() or "")
-  if root == home or root == "/" or root:match("^%a:/?$") then return end
-  local link = joinpath(root, ".cache")
-  -- fs_lstat looks at the link itself; fs_stat would follow it to its target.
-  local st = uv.fs_lstat(link)
-  if st then
-    if st.type ~= "link" then git_exclude(root, ".cache/clangd/") end
-    return   -- a real .cache already exists (or our link does): leave it be
+  vim.lsp.config("clangd", {
+    cmd = { "clangd", "--background-index", "--clang-tidy",
+      "--completion-style=detailed", "--header-insertion=iwyu" },
+    -- clangd stores the index of system headers under $XDG_CACHE_HOME.
+    cmd_env = { XDG_CACHE_HOME = DIR.xdg },
+    before_init = function(_, config) clangd_link_cache(config.root_dir) end,
+  })
+
+  vim.lsp.config("basedpyright", {
+    settings = { basedpyright = { analysis = { typeCheckingMode = "standard" } } },
+  })
+
+  vim.lsp.config("lua_ls", {
+    settings = { Lua = {
+      runtime = { version = "LuaJIT" },
+      diagnostics = { globals = { "vim" } },
+      workspace = { checkThirdParty = false },
+    } },
+  })
+
+  vim.lsp.config("html", { filetypes = { "html", "jsp" } })
+  vim.lsp.config("emmet_language_server", {
+    filetypes = { "html", "jsp", "css", "scss", "less", "javascriptreact", "typescriptreact" },
+  })
+
+  -- clangd before 20 gets things wrong that matter: clangd 18 offers
+  -- #include <complex.h> for EXIT_SUCCESS, 19 <cstdlib> in a C file. A clangd
+  -- on PATH is used as found (yours takes precedence over Mason's), so this is
+  -- only pointed out: once a session when it attaches, and in :Longhand doctor.
+  local CLANGD = { min = 20, warned = false }
+  function CLANGD.too_old(version_text)
+    local major = tonumber((version_text or ""):match("clangd version (%d+)"))
+    return major and major < CLANGD.min and major or nil
   end
-  local target = joinpath(DIR.clangd, vim.fn.sha256(root):sub(1, 16))
-  vim.fn.mkdir(target, "p")
-  -- dir/junction only matter on Windows, where a junction needs no admin rights.
-  if uv.fs_symlink(target, link, { dir = true, junction = true }) then
-    record("clangd-links.tsv", link, target)
-    git_exclude(root, ".cache")   -- no trailing slash: to git a symlink is a file
-  end
-end
 
-vim.lsp.config("clangd", {
-  cmd = { "clangd", "--background-index", "--clang-tidy",
-    "--completion-style=detailed", "--header-insertion=iwyu" },
-  -- clangd stores the index of system headers under $XDG_CACHE_HOME.
-  cmd_env = { XDG_CACHE_HOME = DIR.xdg },
-  before_init = function(_, config) clangd_link_cache(config.root_dir) end,
-})
-
-vim.lsp.config("basedpyright", {
-  settings = { basedpyright = { analysis = { typeCheckingMode = "standard" } } },
-})
-
-vim.lsp.config("lua_ls", {
-  settings = { Lua = {
-    runtime = { version = "LuaJIT" },
-    diagnostics = { globals = { "vim" } },
-    workspace = { checkThirdParty = false },
-  } },
-})
-
-vim.lsp.config("html", { filetypes = { "html", "jsp" } })
-vim.lsp.config("emmet_language_server", {
-  filetypes = { "html", "jsp", "css", "scss", "less", "javascriptreact", "typescriptreact" },
-})
-
--- clangd before 20 gets things wrong that matter: clangd 18 offers
--- #include <complex.h> for EXIT_SUCCESS, 19 <cstdlib> in a C file. A clangd
--- on PATH is used as found (yours takes precedence over Mason's), so this is
--- only pointed out: once a session when it attaches, and in :Longhand doctor.
-local CLANGD = { min = 20, warned = false }
-function CLANGD.too_old(version_text)
-  local major = tonumber((version_text or ""):match("clangd version (%d+)"))
-  return major and major < CLANGD.min and major or nil
-end
-
--- A language server that cannot find a header, module or package usually
--- means the project is not set up yet (compile_commands.json, dependencies,
--- a Python environment), not that the code is wrong. Said once a session per
--- server. The servers' error codes tell, not the project's files: every build
--- tool and package manager lays those out its own way.
-local NOT_FOUND = {
-  pp_file_not_found = { "clangd", "a header", "clangd may lack compile_commands.json" },
-  [2307] = { "TypeScript", "a module", "the dependencies may not be installed" },
-  reportMissingImports = { "basedpyright", "a package", "the Python it uses may not have it installed" },
-  reportMissingModuleSource = { "basedpyright", "a package", "the Python it uses may not have it installed" },
-}
-if SETTINGS.project_hint then
-  local told = {}
-  vim.api.nvim_create_autocmd("DiagnosticChanged", {
-    group = vim.api.nvim_create_augroup("longhand_hint", { clear = true }),
-    callback = function(ev)
-      for _, d in ipairs(ev.data.diagnostics or {}) do
-        local hit = NOT_FOUND[d.code]
-        if hit and not told[hit[1]] then
-          told[hit[1]] = true
-          notify(("%s cannot find %s. If it is part of your project, %s: see \"When the language server cannot find your code\" in the manual.")
-            :format(hit[1], hit[2], hit[3]))
+  -- A language server that cannot find a header, module or package usually
+  -- means the project is not set up yet (compile_commands.json, dependencies,
+  -- a Python environment), not that the code is wrong. Said once a session per
+  -- server. The servers' error codes tell, not the project's files: every build
+  -- tool and package manager lays those out its own way.
+  local NOT_FOUND = {
+    pp_file_not_found = { "clangd", "a header", "clangd may lack compile_commands.json" },
+    [2307] = { "TypeScript", "a module", "the dependencies may not be installed" },
+    reportMissingImports = { "basedpyright", "a package", "the Python it uses may not have it installed" },
+    reportMissingModuleSource = { "basedpyright", "a package", "the Python it uses may not have it installed" },
+  }
+  if SETTINGS.project_hint then
+    local told = {}
+    vim.api.nvim_create_autocmd("DiagnosticChanged", {
+      group = vim.api.nvim_create_augroup("longhand_hint", { clear = true }),
+      callback = function(ev)
+        for _, d in ipairs(ev.data.diagnostics or {}) do
+          local hit = NOT_FOUND[d.code]
+          if hit and not told[hit[1]] then
+            told[hit[1]] = true
+            notify(("%s cannot find %s. If it is part of your project, %s: see \"When the language server cannot find your code\" in the manual.")
+              :format(hit[1], hit[2], hit[3]))
+          end
         end
+      end,
+    })
+  end
+
+  -- Keymaps that only make sense with a language server attached.
+  local function first_supporting(bufnr, method)
+    return #vim.lsp.get_clients({ bufnr = bufnr, method = method }) > 0
+  end
+
+  local function picker(name, fallback)
+    return function()
+      -- fzf-lua's list when it and the fzf program are both here, else Neovim's own.
+      local ok, fzf = pcall(require, "fzf-lua")
+      if ok and exe("fzf") then fzf[name]({ jump1 = true }) else fallback() end
+    end
+  end
+
+  -- LspAttach fires each time a language server attaches to a buffer;
+  -- ev.data.client_id says which server. Mappings made with buffer = buf exist
+  -- in that buffer only, so they never shadow anything elsewhere.
+  -- The symbol under the cursor, highlighted where else this file uses it: the
+  -- server's answer (the same variable, not the same word), places that change
+  -- it in another colour than places that read it. After the cursor rests
+  -- (CursorHold), cleared as it moves; not in Insert mode. The colours are
+  -- Solarized blue and orange, darkened to backgrounds as the highlighted lines'
+  -- yellow is.
+  local symbols = { on = SETTINGS.symbol_highlight }   -- group: its autocmds, when enabled
+  if SETTINGS.symbol_highlight then
+    symbols.group = vim.api.nvim_create_augroup("longhand_symbols", { clear = true })
+    local function symbol_colours()
+      local light = vim.o.background == "light"
+      vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#c3d9ea" or "#266d8f" })
+      vim.api.nvim_set_hl(0, "LspReferenceRead", { link = "LspReferenceText" })
+      vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#eec3ab" or "#8a4420" })
+    end
+    symbol_colours()
+    vim.api.nvim_create_autocmd("ColorScheme", { group = symbols.group, callback = symbol_colours })
+    Keys.bind("toggle.symbol_highlight", function()
+      symbols.on = not symbols.on
+      if not symbols.on then
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do vim.lsp.util.buf_clear_references(b) end
+      end
+      notify("Symbol highlight: " .. (symbols.on and "ON" or "OFF"))
+    end)
+  end
+
+  -- Inlay hints (parameter names, inferred types) for every buffer whose
+  -- server has them; SETTINGS.inlay_hints is only how they start.
+  if SETTINGS.inlay_hints then vim.lsp.inlay_hint.enable(true) end
+  Keys.bind("toggle.inlay_hints", function()
+    local on = not vim.lsp.inlay_hint.is_enabled()
+    vim.lsp.inlay_hint.enable(on)
+    notify("Inlay hints: " .. (on and "ON" or "OFF"))
+  end)
+
+  vim.api.nvim_create_autocmd("LspAttach", {
+    group = vim.api.nvim_create_augroup("longhand_lsp", { clear = true }),
+    callback = function(ev)
+      local buf = ev.buf
+      local function bmap(id, rhs) Keys.bind(id, rhs, { buffer = buf }) end
+
+      -- Neovim's own gr… keys, shown in the fuzzy finder as kickstart does: a
+      -- list with a preview when there are several answers, a jump when one.
+      bmap("code.references", picker("lsp_references", vim.lsp.buf.references))
+      bmap("code.definitions", picker("lsp_definitions", vim.lsp.buf.definition))
+      bmap("code.declaration", picker("lsp_declarations", vim.lsp.buf.declaration))
+      -- Where the server cannot answer (clangd has no implementation of a C
+      -- function), the definition is the next best place to look.
+      bmap("code.implementation", function()
+        if first_supporting(buf, "textDocument/implementation") then
+          picker("lsp_implementations", vim.lsp.buf.implementation)()
+        else
+          vim.lsp.buf.definition()
+        end
+      end)
+      bmap("code.type", function()
+        if first_supporting(buf, "textDocument/typeDefinition") then
+          picker("lsp_typedefs", vim.lsp.buf.type_definition)()
+        else
+          vim.lsp.buf.definition()
+        end
+      end)
+      bmap("code.document_symbols", picker("lsp_document_symbols", vim.lsp.buf.document_symbol))
+
+      local client = vim.lsp.get_client_by_id(ev.data.client_id)
+      if symbols.group and client and client:supports_method("textDocument/documentHighlight")
+        and #vim.api.nvim_get_autocmds({ group = symbols.group, buffer = buf }) == 0 then
+        -- Asked once per resting place: keys that do not move the cursor (a
+        -- command, <Esc>) end in another CursorHold, and highlights would pile up.
+        vim.api.nvim_create_autocmd("CursorHold", {
+          group = symbols.group, buffer = buf,
+          callback = function()
+            local at = table.concat(vim.api.nvim_win_get_cursor(0), ":")
+            if not symbols.on or vim.b[buf].lh_symbol_at == at then return end
+            vim.b[buf].lh_symbol_at = at
+            vim.lsp.buf.document_highlight()
+          end,
+        })
+        vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
+          group = symbols.group, buffer = buf,
+          callback = function() vim.b[buf].lh_symbol_at = nil; vim.lsp.buf.clear_references() end,
+        })
+      end
+      if client and client.name == "clangd" then
+        local old = not CLANGD.warned and CLANGD.too_old((client.server_info or {}).version)
+        if old then
+          CLANGD.warned = true
+          notify(("clangd %d is older than %d and has known problems (wrong #include fixes, for one): see :Longhand doctor.")
+            :format(old, CLANGD.min), vim.log.levels.WARN)
+        end
+        bmap("code.source_header", function()
+          -- client:request(method, params, handler, buf) sends one LSP request;
+          -- switchSourceHeader is a clangd extension of the protocol.
+          client:request("textDocument/switchSourceHeader", vim.lsp.util.make_text_document_params(buf),
+            function(err, result)
+              if err or not result then
+                notify("clangd: no matching source/header found", vim.log.levels.WARN)
+              else
+                vim.cmd.edit(vim.uri_to_fname(result))
+              end
+            end, buf)
+        end)
       end
     end,
   })
-end
 
--- Keymaps that only make sense with a language server attached.
-local function first_supporting(bufnr, method)
-  return #vim.lsp.get_clients({ bufnr = bufnr, method = method }) > 0
-end
+  -- Code relations, in the code family <leader>c (the letters are cscope's): c
+  -- who calls this, d what this calls, p parent classes, s subclasses, i
+  -- which files include this one. Not under <C-\>, cscope's own prefix: that
+  -- key alone toggles the floating terminal, and would wait for these. Set for
+  -- every buffer, not only on LspAttach: where a language server cannot
+  -- answer, the key says so, instead of doing nothing.
+  local function relation(method, name, fallback, what)
+    return function()
+      if #vim.lsp.get_clients({ bufnr = 0, method = method }) == 0 then
+        -- Two cases, said apart: no server at all, or servers that are there
+        -- but cannot answer this (lua_ls has no call hierarchy).
+        local names = vim.tbl_map(function(c) return c.name end, vim.lsp.get_clients({ bufnr = 0 }))
+        if #names == 0 then
+          notify("No language server here can show " .. what .. " (see :Longhand doctor).", vim.log.levels.WARN)
+        else
+          notify(table.concat(names, ", ") .. " cannot show " .. what .. ".", vim.log.levels.WARN)
+        end
+        return
+      end
+      picker(name, fallback)()
+    end
+  end
+  Keys.bind("code.callers", relation("textDocument/prepareCallHierarchy", "lsp_incoming_calls",
+    vim.lsp.buf.incoming_calls, "callers"))
+  Keys.bind("code.callees", relation("textDocument/prepareCallHierarchy", "lsp_outgoing_calls",
+    vim.lsp.buf.outgoing_calls, "callees"))
+  Keys.bind("code.parents", relation("textDocument/prepareTypeHierarchy", "lsp_type_super",
+    function() vim.lsp.buf.typehierarchy("supertypes") end, "parent classes"))
+  Keys.bind("code.children", relation("textDocument/prepareTypeHierarchy", "lsp_type_sub",
+    function() vim.lsp.buf.typehierarchy("subtypes") end, "child classes"))
+  -- gW, the project's symbols: for every buffer too, saying so where no
+  -- language server can answer.
+  Keys.bind("code.symbol", relation("workspace/symbol", "lsp_live_workspace_symbols",
+    vim.lsp.buf.workspace_symbol, "project symbols"))
 
-local function picker(name, fallback)
-  return function()
-    -- fzf-lua's list when it and the fzf program are both here, else Neovim's own.
+  -- <leader>ci: the files with an #include of this one, by searching the working
+  -- directory with ripgrep. No language server needed: clangd cannot answer it.
+  Keys.bind("code.includers", function()
+    local name = vim.fn.expand("%:t")
+    if name == "" then return notify("This buffer has no file name.", vim.log.levels.WARN) end
+    if not exe("rg") then return notify(Keys.keytext("code.includers") .. " needs ripgrep (rg).", vim.log.levels.WARN) end
+    -- #include "util.h", #include <util.h>, #include "lib/util.h" (a Rust regex;
+    -- vim.pesc escapes the name with %, which becomes the regex's \).
+    local pattern = [[^\s*#\s*include\s*[<"]([^<>"]*/)?]] .. vim.pesc(name):gsub("%%", "\\") .. '[>"]'
     local ok, fzf = pcall(require, "fzf-lua")
-    if ok and exe("fzf") then fzf[name]({ jump1 = true }) else fallback() end
-  end
-end
-
--- LspAttach fires each time a language server attaches to a buffer;
--- ev.data.client_id says which server. Mappings made with buffer = buf exist
--- in that buffer only, so they never shadow anything elsewhere.
--- The symbol under the cursor, highlighted where else this file uses it: the
--- server's answer (the same variable, not the same word), places that change
--- it in another colour than places that read it. After the cursor rests
--- (CursorHold), cleared as it moves; not in Insert mode. The colours are
--- Solarized blue and orange, darkened to backgrounds as the highlighted lines'
--- yellow is.
-local symbols = { on = SETTINGS.symbol_highlight }   -- group: its autocmds, when enabled
-if SETTINGS.symbol_highlight then
-  symbols.group = vim.api.nvim_create_augroup("longhand_symbols", { clear = true })
-  local function symbol_colours()
-    local light = vim.o.background == "light"
-    vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#c3d9ea" or "#266d8f" })
-    vim.api.nvim_set_hl(0, "LspReferenceRead", { link = "LspReferenceText" })
-    vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#eec3ab" or "#8a4420" })
-  end
-  symbol_colours()
-  vim.api.nvim_create_autocmd("ColorScheme", { group = symbols.group, callback = symbol_colours })
-  bind("toggle.symbol_highlight", function()
-    symbols.on = not symbols.on
-    if not symbols.on then
-      for _, b in ipairs(vim.api.nvim_list_bufs()) do vim.lsp.util.buf_clear_references(b) end
+    if ok and exe("fzf") then
+      fzf.grep({ search = pattern, no_esc = true, prompt = "Includes " .. name .. "> " })
+    else
+      local hits = vim.fn.systemlist({ "rg", "--vimgrep", "-e", pattern })
+      if #hits == 0 then return notify("No file includes " .. name .. ".") end
+      vim.fn.setqflist({}, " ", { title = "Files including " .. name, lines = hits, efm = "%f:%l:%c:%m" })
+      vim.cmd.copen()
     end
-    notify("Symbol highlight: " .. (symbols.on and "ON" or "OFF"))
   end)
+
+  -- :LspInfo, a short name for the LSP health report.
+  -- A string instead of a function: the command runs that Ex command.
+  vim.api.nvim_create_user_command("LspInfo", "checkhealth vim.lsp", { desc = "LSP status" })
+  return { CLANGD = CLANGD }
 end
-
--- Inlay hints (parameter names, inferred types) for every buffer whose
--- server has them; SETTINGS.inlay_hints is only how they start.
-if SETTINGS.inlay_hints then vim.lsp.inlay_hint.enable(true) end
-bind("toggle.inlay_hints", function()
-  local on = not vim.lsp.inlay_hint.is_enabled()
-  vim.lsp.inlay_hint.enable(on)
-  notify("Inlay hints: " .. (on and "ON" or "OFF"))
-end)
-
-vim.api.nvim_create_autocmd("LspAttach", {
-  group = vim.api.nvim_create_augroup("longhand_lsp", { clear = true }),
-  callback = function(ev)
-    local buf = ev.buf
-    local function bmap(id, rhs) bind(id, rhs, { buffer = buf }) end
-
-    -- Neovim's own gr… keys, shown in the fuzzy finder as kickstart does: a
-    -- list with a preview when there are several answers, a jump when one.
-    bmap("code.references", picker("lsp_references", vim.lsp.buf.references))
-    bmap("code.definitions", picker("lsp_definitions", vim.lsp.buf.definition))
-    bmap("code.declaration", picker("lsp_declarations", vim.lsp.buf.declaration))
-    -- Where the server cannot answer (clangd has no implementation of a C
-    -- function), the definition is the next best place to look.
-    bmap("code.implementation", function()
-      if first_supporting(buf, "textDocument/implementation") then
-        picker("lsp_implementations", vim.lsp.buf.implementation)()
-      else
-        vim.lsp.buf.definition()
-      end
-    end)
-    bmap("code.type", function()
-      if first_supporting(buf, "textDocument/typeDefinition") then
-        picker("lsp_typedefs", vim.lsp.buf.type_definition)()
-      else
-        vim.lsp.buf.definition()
-      end
-    end)
-    bmap("code.document_symbols", picker("lsp_document_symbols", vim.lsp.buf.document_symbol))
-
-    local client = vim.lsp.get_client_by_id(ev.data.client_id)
-    if symbols.group and client and client:supports_method("textDocument/documentHighlight")
-      and #vim.api.nvim_get_autocmds({ group = symbols.group, buffer = buf }) == 0 then
-      -- Asked once per resting place: keys that do not move the cursor (a
-      -- command, <Esc>) end in another CursorHold, and highlights would pile up.
-      vim.api.nvim_create_autocmd("CursorHold", {
-        group = symbols.group, buffer = buf,
-        callback = function()
-          local at = table.concat(vim.api.nvim_win_get_cursor(0), ":")
-          if not symbols.on or vim.b[buf].lh_symbol_at == at then return end
-          vim.b[buf].lh_symbol_at = at
-          vim.lsp.buf.document_highlight()
-        end,
-      })
-      vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
-        group = symbols.group, buffer = buf,
-        callback = function() vim.b[buf].lh_symbol_at = nil; vim.lsp.buf.clear_references() end,
-      })
-    end
-    if client and client.name == "clangd" then
-      local old = not CLANGD.warned and CLANGD.too_old((client.server_info or {}).version)
-      if old then
-        CLANGD.warned = true
-        notify(("clangd %d is older than %d and has known problems (wrong #include fixes, for one): see :Longhand doctor.")
-          :format(old, CLANGD.min), vim.log.levels.WARN)
-      end
-      bmap("code.source_header", function()
-        -- client:request(method, params, handler, buf) sends one LSP request;
-        -- switchSourceHeader is a clangd extension of the protocol.
-        client:request("textDocument/switchSourceHeader", vim.lsp.util.make_text_document_params(buf),
-          function(err, result)
-            if err or not result then
-              notify("clangd: no matching source/header found", vim.log.levels.WARN)
-            else
-              vim.cmd.edit(vim.uri_to_fname(result))
-            end
-          end, buf)
-      end)
-    end
-  end,
-})
-
--- Code relations, in the code family <leader>c (the letters are cscope's): c
--- who calls this, d what this calls, p parent classes, s subclasses, i
--- which files include this one. Not under <C-\>, cscope's own prefix: that
--- key alone toggles the floating terminal, and would wait for these. Set for
--- every buffer, not only on LspAttach: where a language server cannot
--- answer, the key says so, instead of doing nothing.
-local function relation(method, name, fallback, what)
-  return function()
-    if #vim.lsp.get_clients({ bufnr = 0, method = method }) == 0 then
-      -- Two cases, said apart: no server at all, or servers that are there
-      -- but cannot answer this (lua_ls has no call hierarchy).
-      local names = vim.tbl_map(function(c) return c.name end, vim.lsp.get_clients({ bufnr = 0 }))
-      if #names == 0 then
-        notify("No language server here can show " .. what .. " (see :Longhand doctor).", vim.log.levels.WARN)
-      else
-        notify(table.concat(names, ", ") .. " cannot show " .. what .. ".", vim.log.levels.WARN)
-      end
-      return
-    end
-    picker(name, fallback)()
-  end
-end
-bind("code.callers", relation("textDocument/prepareCallHierarchy", "lsp_incoming_calls",
-  vim.lsp.buf.incoming_calls, "callers"))
-bind("code.callees", relation("textDocument/prepareCallHierarchy", "lsp_outgoing_calls",
-  vim.lsp.buf.outgoing_calls, "callees"))
-bind("code.parents", relation("textDocument/prepareTypeHierarchy", "lsp_type_super",
-  function() vim.lsp.buf.typehierarchy("supertypes") end, "parent classes"))
-bind("code.children", relation("textDocument/prepareTypeHierarchy", "lsp_type_sub",
-  function() vim.lsp.buf.typehierarchy("subtypes") end, "child classes"))
--- gW, the project's symbols: for every buffer too, saying so where no
--- language server can answer.
-bind("code.symbol", relation("workspace/symbol", "lsp_live_workspace_symbols",
-  vim.lsp.buf.workspace_symbol, "project symbols"))
-
--- <leader>ci: the files with an #include of this one, by searching the working
--- directory with ripgrep. No language server needed: clangd cannot answer it.
-bind("code.includers", function()
-  local name = vim.fn.expand("%:t")
-  if name == "" then return notify("This buffer has no file name.", vim.log.levels.WARN) end
-  if not exe("rg") then return notify(keytext("code.includers") .. " needs ripgrep (rg).", vim.log.levels.WARN) end
-  -- #include "util.h", #include <util.h>, #include "lib/util.h" (a Rust regex;
-  -- vim.pesc escapes the name with %, which becomes the regex's \).
-  local pattern = [[^\s*#\s*include\s*[<"]([^<>"]*/)?]] .. vim.pesc(name):gsub("%%", "\\") .. '[>"]'
-  local ok, fzf = pcall(require, "fzf-lua")
-  if ok and exe("fzf") then
-    fzf.grep({ search = pattern, no_esc = true, prompt = "Includes " .. name .. "> " })
-  else
-    local hits = vim.fn.systemlist({ "rg", "--vimgrep", "-e", pattern })
-    if #hits == 0 then return notify("No file includes " .. name .. ".") end
-    vim.fn.setqflist({}, " ", { title = "Files including " .. name, lines = hits, efm = "%f:%l:%c:%m" })
-    vim.cmd.copen()
-  end
-end)
-
--- :LspInfo, a short name for the LSP health report.
--- A string instead of a function: the command runs that Ex command.
-vim.api.nvim_create_user_command("LspInfo", "checkhealth vim.lsp", { desc = "LSP status" })
+local Lsp = require("longhand.lsp")
 
 -- ============================================================================
 -- 11. Run & debug
 -- ============================================================================
+package.preload["longhand.run"] = function()
 
--- <C-F5> runs the project around the current file, or the file itself when
--- there is no recognised build file. It uses a floating terminal; press
--- <Esc> then q to close it after the program ends.
-local function q(s) return vim.fn.shellescape(s) end
-local CD = IS_WIN and "cd /d " or "cd "
+  -- <C-F5> runs the project around the current file, or the file itself when
+  -- there is no recognised build file. It uses a floating terminal; press
+  -- <Esc> then q to close it after the program ends.
+  local function q(s) return vim.fn.shellescape(s) end
+  local CD = IS_WIN and "cd /d " or "cd "
 
-local function compile_and_run(compiler, extra, file)
-  local dir, name = vim.fs.dirname(file), vim.fs.basename(file)
-  local stem = name:gsub("%.[^.]+$", "")
-  local out = stem .. (IS_WIN and ".exe" or ".out")
-  return ("%s%s && %s %s %s -o %s && %s"):format(CD, q(dir), compiler, q(name), extra, q(out),
-    IS_WIN and q(out) or ("./" .. q(out)))
-end
-
-local RUN_FILE = {
-  c      = function(f) return compile_and_run(exe("gcc") and "gcc" or "clang", "-O2 -Wall", f) end,
-  cpp    = function(f) return compile_and_run(exe("g++") and "g++" or "clang++", "-std=c++20 -O2 -Wall", f) end,
-  python = function(f) return (python_cmd() or "python3") .. " -u " .. q(f) end,
-  rust   = function(f) return compile_and_run("rustc", "", f) end,
-  go     = function(f) return "go run " .. q(f) end,
-  java   = function(f) return "java " .. q(f) end,
-  javascript = function(f) return "node " .. q(f) end,
-  typescript = function(f) return "node " .. q(f) end,   -- Node 23+ strips types natively
-  php    = function(f) return "php " .. q(f) end,
-  lua    = function(f) return "nvim -l " .. q(f) end,
-  sh     = function(f) return "sh " .. q(f) end,
-  bash   = function(f) return "bash " .. q(f) end,
-}
-
--- Project markers, most specific first.
-local RUN_PROJECT = {
-  { "Cargo.toml", "cargo run" },
-  { "go.mod", "go run ." },
-  { "CMakeLists.txt", "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build" },
-  { "Makefile", "make" }, { "makefile", "make" }, { "GNUmakefile", "make" },
-  { "package.json", "npm start" },
-  { "pom.xml", "mvn -q package" },
-  { "build.gradle", IS_WIN and "gradlew.bat run" or "./gradlew run" },
-  { "build.gradle.kts", IS_WIN and "gradlew.bat run" or "./gradlew run" },
-}
-
-local runner
-local function run_in_terminal(cmd)
-  local ok, Terminal = pcall(function() return require("toggleterm.terminal").Terminal end)
-  if not ok then return vim.cmd("botright split | terminal " .. cmd) end
-  if runner then pcall(function() runner:shutdown() end) end
-  runner = Terminal:new({
-    cmd = cmd, direction = "float", close_on_exit = false, hidden = true,
-    -- Once the program ends, `q` in Normal mode closes the window.
-    on_open = function(t) map("n", "q", function() t:close() end, { buffer = t.bufnr, nowait = true }) end,
-  })
-  runner:toggle()
-end
-
-local function run_file()
-  vim.cmd("silent! write")
-  local file = vim.api.nvim_buf_get_name(0)
-  local build = RUN_FILE[vim.bo.filetype]
-  if file == "" or not build then
-    return notify("Don't know how to run filetype '" .. vim.bo.filetype .. "'.", vim.log.levels.WARN)
+  local function compile_and_run(compiler, extra, file)
+    local dir, name = vim.fs.dirname(file), vim.fs.basename(file)
+    local stem = name:gsub("%.[^.]+$", "")
+    local out = stem .. (IS_WIN and ".exe" or ".out")
+    return ("%s%s && %s %s %s -o %s && %s"):format(CD, q(dir), compiler, q(name), extra, q(out),
+      IS_WIN and q(out) or ("./" .. q(out)))
   end
-  run_in_terminal(build(file))
-end
 
-local function run_project()
-  vim.cmd("silent! wall")
-  local file = vim.api.nvim_buf_get_name(0)
-  local start = file ~= "" and vim.fs.dirname(file) or uv.cwd()
-  local best_root, best_cmd
-  for _, m in ipairs(RUN_PROJECT) do
-    local root = vim.fs.root(start, m[1])
-    -- Prefer the nearest root; markers earlier in the list win ties.
-    if root and (not best_root or #root > #best_root) then best_root, best_cmd = root, m[2] end
+  local RUN_FILE = {
+    c      = function(f) return compile_and_run(exe("gcc") and "gcc" or "clang", "-O2 -Wall", f) end,
+    cpp    = function(f) return compile_and_run(exe("g++") and "g++" or "clang++", "-std=c++20 -O2 -Wall", f) end,
+    python = function(f) return (Provision.python_cmd() or "python3") .. " -u " .. q(f) end,
+    rust   = function(f) return compile_and_run("rustc", "", f) end,
+    go     = function(f) return "go run " .. q(f) end,
+    java   = function(f) return "java " .. q(f) end,
+    javascript = function(f) return "node " .. q(f) end,
+    typescript = function(f) return "node " .. q(f) end,   -- Node 23+ strips types natively
+    php    = function(f) return "php " .. q(f) end,
+    lua    = function(f) return "nvim -l " .. q(f) end,
+    sh     = function(f) return "sh " .. q(f) end,
+    bash   = function(f) return "bash " .. q(f) end,
+  }
+
+  -- Project markers, most specific first.
+  local RUN_PROJECT = {
+    { "Cargo.toml", "cargo run" },
+    { "go.mod", "go run ." },
+    { "CMakeLists.txt", "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build" },
+    { "Makefile", "make" }, { "makefile", "make" }, { "GNUmakefile", "make" },
+    { "package.json", "npm start" },
+    { "pom.xml", "mvn -q package" },
+    { "build.gradle", IS_WIN and "gradlew.bat run" or "./gradlew run" },
+    { "build.gradle.kts", IS_WIN and "gradlew.bat run" or "./gradlew run" },
+  }
+
+  local runner
+  local function run_in_terminal(cmd)
+    local ok, Terminal = pcall(function() return require("toggleterm.terminal").Terminal end)
+    if not ok then return vim.cmd("botright split | terminal " .. cmd) end
+    if runner then pcall(function() runner:shutdown() end) end
+    runner = Terminal:new({
+      cmd = cmd, direction = "float", close_on_exit = false, hidden = true,
+      -- Once the program ends, `q` in Normal mode closes the window.
+      on_open = function(t) Keymaps.map("n", "q", function() t:close() end, { buffer = t.bufnr, nowait = true }) end,
+    })
+    runner:toggle()
   end
-  if not best_root then return run_file() end
-  run_in_terminal(CD .. q(best_root) .. " && " .. best_cmd)
-end
 
--- One run key: the project when there is one, else this file (run_project
--- falls back to run_file by itself).
-bind("run.start", run_project)
-
--- Debug adapters, fetched on the first <F5> in a language that has one.
-local DAP = {
-  codelldb = {
-    mason = "codelldb",
-    setup = function(dap)
-      dap.adapters.codelldb = {
-        type = "server", port = "${port}",
-        executable = { command = vim.fn.exepath("codelldb"), args = { "--port", "${port}" }, detached = not IS_WIN },
-      }
-      local launch = {
-        name = "Launch executable", type = "codelldb", request = "launch",
-        program = function() return vim.fn.input("Executable: ", vim.fn.getcwd() .. "/", "file") end,
-        cwd = "${workspaceFolder}", stopOnEntry = false,
-      }
-      for _, ft in ipairs({ "c", "cpp", "rust" }) do
-        dap.configurations[ft] = dap.configurations[ft] or { launch }
-      end
-    end,
-  },
-  debugpy = {
-    mason = "debugpy", needs = PY,
-    setup = function(dap)
-      dap.adapters.python = { type = "executable", command = vim.fn.exepath("debugpy-adapter") }
-      dap.configurations.python = dap.configurations.python or { {
-        type = "python", request = "launch", name = "Launch file", program = "${file}",
-        console = "integratedTerminal",
-        pythonPath = function()
-          local venv = vim.env.VIRTUAL_ENV or vim.fs.root(0, ".venv") and joinpath(vim.fs.root(0, ".venv"), ".venv")
-          local py = venv and joinpath(venv, IS_WIN and "Scripts" or "bin", IS_WIN and "python.exe" or "python")
-          return (py and exe(py)) and py or python_cmd()
-        end,
-      } }
-    end,
-  },
-  delve = {
-    mason = "delve", needs = GO,
-    setup = function(dap)
-      dap.adapters.delve = {
-        type = "server", port = "${port}",
-        executable = { command = vim.fn.exepath("dlv"), args = { "dap", "-l", "127.0.0.1:${port}" } },
-      }
-      dap.configurations.go = dap.configurations.go or {
-        { type = "delve", name = "Debug package", request = "launch", program = "${fileDirname}" },
-        { type = "delve", name = "Debug test", request = "launch", mode = "test", program = "${fileDirname}" },
-      }
-    end,
-  },
-}
-local dap_ready = {}
--- home: window -> the buffer it showed when <F5> started a session;
--- ended: the session ids dap_end has handled (terminated and exited both come).
-local dap_state = { home = {}, ended = {} }
-
--- The languages that have a debugger here, for the message below.
-local function debuggable()
-  local labels = {}
-  for _, L in pairs(LANGS) do if L.dap then labels[#labels + 1] = L.label end end
-  table.sort(labels)
-  local last = table.remove(labels)
-  return #labels > 0 and table.concat(labels, ", ") .. " or " .. last or last
-end
-
-local function dap_continue()
-  local dap = require("dap")
-  local ft = vim.bo.filetype
-  local L = lang_of(ft)
-  local id = L and L.dap
-  if not dap.session() then
-    -- Nothing to start here: say so, rather than nvim-dap's "No configuration
-    -- found for ``" (unless you gave this filetype configurations of your own).
-    if not id and #(dap.configurations[ft] or {}) == 0 then
-      return notify("Nothing to debug here: open a " .. debuggable() .. " file, then press "
-        .. keytext("debug.continue") .. ".", vim.log.levels.WARN)
+  local function run_file()
+    vim.cmd("silent! write")
+    local file = vim.api.nvim_buf_get_name(0)
+    local build = RUN_FILE[vim.bo.filetype]
+    if file == "" or not build then
+      return notify("Don't know how to run filetype '" .. vim.bo.filetype .. "'.", vim.log.levels.WARN)
     end
-    dap_state.home = {}
-    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do dap_state.home[win] = vim.api.nvim_win_get_buf(win) end
+    run_in_terminal(build(file))
   end
-  if dap.session() or not id or dap_ready[id] then return dap.continue() end
-  local spec = DAP[id]
-  notify("Fetching the " .. id .. " debug adapter… (first use only)")
-  ensure_runtime(spec.needs, function(ok, why)
-    if not ok then return notify("Debugging needs more: " .. why, vim.log.levels.WARN) end
-    mason_install(spec.mason, function(installed, err)
-      vim.schedule(function()
-        if not installed then return notify("Debug adapter: " .. tostring(err), vim.log.levels.ERROR) end
-        spec.setup(dap)
-        dap_ready[id] = true
-        dap.continue()
+
+  local function run_project()
+    vim.cmd("silent! wall")
+    local file = vim.api.nvim_buf_get_name(0)
+    local start = file ~= "" and vim.fs.dirname(file) or uv.cwd()
+    local best_root, best_cmd
+    for _, m in ipairs(RUN_PROJECT) do
+      local root = vim.fs.root(start, m[1])
+      -- Prefer the nearest root; markers earlier in the list win ties.
+      if root and (not best_root or #root > #best_root) then best_root, best_cmd = root, m[2] end
+    end
+    if not best_root then return run_file() end
+    run_in_terminal(CD .. q(best_root) .. " && " .. best_cmd)
+  end
+
+  -- One run key: the project when there is one, else this file (run_project
+  -- falls back to run_file by itself).
+  Keys.bind("run.start", run_project)
+
+  -- Debug adapters, fetched on the first <F5> in a language that has one.
+  local DAP = {
+    codelldb = {
+      mason = "codelldb",
+      setup = function(dap)
+        dap.adapters.codelldb = {
+          type = "server", port = "${port}",
+          executable = { command = vim.fn.exepath("codelldb"), args = { "--port", "${port}" }, detached = not IS_WIN },
+        }
+        local launch = {
+          name = "Launch executable", type = "codelldb", request = "launch",
+          program = function() return vim.fn.input("Executable: ", vim.fn.getcwd() .. "/", "file") end,
+          cwd = "${workspaceFolder}", stopOnEntry = false,
+        }
+        for _, ft in ipairs({ "c", "cpp", "rust" }) do
+          dap.configurations[ft] = dap.configurations[ft] or { launch }
+        end
+      end,
+    },
+    debugpy = {
+      mason = "debugpy", needs = Languages.PY,
+      setup = function(dap)
+        dap.adapters.python = { type = "executable", command = vim.fn.exepath("debugpy-adapter") }
+        dap.configurations.python = dap.configurations.python or { {
+          type = "python", request = "launch", name = "Launch file", program = "${file}",
+          console = "integratedTerminal",
+          pythonPath = function()
+            local venv = vim.env.VIRTUAL_ENV or vim.fs.root(0, ".venv") and joinpath(vim.fs.root(0, ".venv"), ".venv")
+            local py = venv and joinpath(venv, IS_WIN and "Scripts" or "bin", IS_WIN and "python.exe" or "python")
+            return (py and exe(py)) and py or Provision.python_cmd()
+          end,
+        } }
+      end,
+    },
+    delve = {
+      mason = "delve", needs = Languages.GO,
+      setup = function(dap)
+        dap.adapters.delve = {
+          type = "server", port = "${port}",
+          executable = { command = vim.fn.exepath("dlv"), args = { "dap", "-l", "127.0.0.1:${port}" } },
+        }
+        dap.configurations.go = dap.configurations.go or {
+          { type = "delve", name = "Debug package", request = "launch", program = "${fileDirname}" },
+          { type = "delve", name = "Debug test", request = "launch", mode = "test", program = "${fileDirname}" },
+        }
+      end,
+    },
+  }
+  local dap_ready = {}
+  -- home: window -> the buffer it showed when <F5> started a session;
+  -- ended: the session ids dap_end has handled (terminated and exited both come).
+  local dap_state = { home = {}, ended = {} }
+
+  -- The languages that have a debugger here, for the message below.
+  local function debuggable()
+    local labels = {}
+    for _, L in pairs(Languages.LANGS) do if L.dap then labels[#labels + 1] = L.label end end
+    table.sort(labels)
+    local last = table.remove(labels)
+    return #labels > 0 and table.concat(labels, ", ") .. " or " .. last or last
+  end
+
+  local function dap_continue()
+    local dap = require("dap")
+    local ft = vim.bo.filetype
+    local L = Languages.lang_of(ft)
+    local id = L and L.dap
+    if not dap.session() then
+      -- Nothing to start here: say so, rather than nvim-dap's "No configuration
+      -- found for ``" (unless you gave this filetype configurations of your own).
+      if not id and #(dap.configurations[ft] or {}) == 0 then
+        return notify("Nothing to debug here: open a " .. debuggable() .. " file, then press "
+          .. Keys.keytext("debug.continue") .. ".", vim.log.levels.WARN)
+      end
+      dap_state.home = {}
+      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do dap_state.home[win] = vim.api.nvim_win_get_buf(win) end
+    end
+    if dap.session() or not id or dap_ready[id] then return dap.continue() end
+    local spec = DAP[id]
+    notify("Fetching the " .. id .. " debug adapter… (first use only)")
+    Provision.ensure_runtime(spec.needs, function(ok, why)
+      if not ok then return notify("Debugging needs more: " .. why, vim.log.levels.WARN) end
+      Provision.mason_install(spec.mason, function(installed, err)
+        vim.schedule(function()
+          if not installed then return notify("Debug adapter: " .. tostring(err), vim.log.levels.ERROR) end
+          spec.setup(dap)
+          dap_ready[id] = true
+          dap.continue()
+        end)
       end)
     end)
-  end)
-end
+  end
 
--- When a session ends: frames without source (codelldb shows the C library's
--- disassembly once main returns, in buffers named dap-src://…) give their
--- windows back to the file each showed when <F5> was pressed, and go. Then
--- breakpoints the debugger could not set are counted: almost always a program
--- built without debug info, which otherwise just runs to its end unstopped.
-local function dap_end(session)
-  if dap_state.ended[session.id] then return end
-  dap_state.ended[session.id] = true
-  local function is_src(buf) return vim.api.nvim_buf_get_name(buf):find("^dap%-src://") ~= nil end
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    if is_src(vim.api.nvim_win_get_buf(win)) then
-      local home = dap_state.home[win]
-      if not (home and vim.api.nvim_buf_is_valid(home)) then
-        home = vim.api.nvim_win_call(win, function() return vim.fn.bufnr("#") end)
+  -- When a session ends: frames without source (codelldb shows the C library's
+  -- disassembly once main returns, in buffers named dap-src://…) give their
+  -- windows back to the file each showed when <F5> was pressed, and go. Then
+  -- breakpoints the debugger could not set are counted: almost always a program
+  -- built without debug info, which otherwise just runs to its end unstopped.
+  local function dap_end(session)
+    if dap_state.ended[session.id] then return end
+    dap_state.ended[session.id] = true
+    local function is_src(buf) return vim.api.nvim_buf_get_name(buf):find("^dap%-src://") ~= nil end
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if is_src(vim.api.nvim_win_get_buf(win)) then
+        local home = dap_state.home[win]
+        if not (home and vim.api.nvim_buf_is_valid(home)) then
+          home = vim.api.nvim_win_call(win, function() return vim.fn.bufnr("#") end)
+        end
+        if home > 0 and vim.api.nvim_buf_is_valid(home) and not is_src(home) then vim.api.nvim_win_set_buf(win, home) end
       end
-      if home > 0 and vim.api.nvim_buf_is_valid(home) and not is_src(home) then vim.api.nvim_win_set_buf(win, home) end
+    end
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      -- Only those no window shows any more: deleting a shown buffer closes its window.
+      if is_src(buf) and #vim.fn.win_findbuf(buf) == 0 then vim.api.nvim_buf_delete(buf, { force = true }) end
+    end
+    local rejected = 0
+    for _, bps in pairs(require("dap.breakpoints").get()) do
+      for _, bp in ipairs(bps) do
+        if bp.state and bp.state.verified == false then rejected = rejected + 1 end
+      end
+    end
+    if rejected > 0 then
+      notify(("%d breakpoint%s not set: the program may have no debug info (CMake: -DCMAKE_BUILD_TYPE=Debug)."):format(
+        rejected, rejected == 1 and " was" or "s were"), vim.log.levels.WARN)
     end
   end
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    -- Only those no window shows any more: deleting a shown buffer closes its window.
-    if is_src(buf) and #vim.fn.win_findbuf(buf) == 0 then vim.api.nvim_buf_delete(buf, { force = true }) end
-  end
-  local rejected = 0
-  for _, bps in pairs(require("dap.breakpoints").get()) do
-    for _, bp in ipairs(bps) do
-      if bp.state and bp.state.verified == false then rejected = rejected + 1 end
-    end
-  end
-  if rejected > 0 then
-    notify(("%d breakpoint%s not set: the program may have no debug info (CMake: -DCMAKE_BUILD_TYPE=Debug)."):format(
-      rejected, rejected == 1 and " was" or "s were"), vim.log.levels.WARN)
-  end
+  return { dap_continue = dap_continue, dap_end = dap_end }
 end
+local Run = require("longhand.run")
 
 -- ----------------------------------------------------------------------------
 -- 11a. Sending code to an AI agent
 -- ----------------------------------------------------------------------------
--- An agent (Claude Code, Codex, …) runs in a terminal of its own. <leader>as
--- pastes a reference to the code you are looking at into its prompt, and
--- nothing more: no Enter, so you finish the request in your own words.
--- Inside tmux the agent lives in another pane; outside tmux, in a terminal
--- window here (<leader>aa).
-local choose_agent   -- the agent menu; also :Longhand agent
-if SETTINGS.agent then
-  -- What to send, taken when the key is pressed: the file and lines, and with
-  -- agent_send = "code" the lines themselves, for an agent that should not
-  -- have to open the file. Without a selection: the file alone.
-  local function agent_request(l1, l2)
-    local name = vim.api.nvim_buf_get_name(0)
-    local req = { file = (vim.bo.buftype == "" and name ~= "") and name or nil, ft = vim.bo.filetype,
-                  modified = vim.bo.modified }
-    if not l1 then
-      if not req.file then return nil, "This buffer has no file to point the agent at." end
+package.preload["longhand.agent"] = function()
+  -- An agent (Claude Code, Codex, …) runs in a terminal of its own. <leader>as
+  -- pastes a reference to the code you are looking at into its prompt, and
+  -- nothing more: no Enter, so you finish the request in your own words.
+  -- Inside tmux the agent lives in another pane; outside tmux, in a terminal
+  -- window here (<leader>aa).
+  local choose_agent   -- the agent menu; also :Longhand agent
+  if SETTINGS.agent then
+    -- What to send, taken when the key is pressed: the file and lines, and with
+    -- agent_send = "code" the lines themselves, for an agent that should not
+    -- have to open the file. Without a selection: the file alone.
+    local function agent_request(l1, l2)
+      local name = vim.api.nvim_buf_get_name(0)
+      local req = { file = (vim.bo.buftype == "" and name ~= "") and name or nil, ft = vim.bo.filetype,
+                    modified = vim.bo.modified }
+      if not l1 then
+        if not req.file then return nil, "This buffer has no file to point the agent at." end
+        return req
+      end
+      if l1 > l2 then l1, l2 = l2, l1 end
+      req.l1, req.l2 = l1, l2
+      if SETTINGS.agent_send == "code" then
+        req.lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
+      elseif not req.file then
+        return nil, "This buffer has no file; set agent_send = \"code\" to send the code itself."
+      end
       return req
     end
-    if l1 > l2 then l1, l2 = l2, l1 end
-    req.l1, req.l2 = l1, l2
-    if SETTINGS.agent_send == "code" then
-      req.lines = vim.api.nvim_buf_get_lines(0, l1 - 1, l2, false)
-    elseif not req.file then
-      return nil, "This buffer has no file; set agent_send = \"code\" to send the code itself."
+
+    -- Where a git working tree starts, and the repository behind it
+    -- (shared by all worktrees of one repository); nil outside git.
+    local function git_tree(dir)
+      local r = vim.system({ "git", "-C", dir, "rev-parse", "--path-format=absolute",
+        "--git-common-dir", "--show-toplevel" }, { text = true }):wait()
+      local common, top = (r.stdout or ""):match("^(.-)\n(.-)\n")
+      if r.code == 0 and common then return common, top end
     end
-    return req
-  end
 
-  -- Where a git working tree starts, and the repository behind it
-  -- (shared by all worktrees of one repository); nil outside git.
-  local function git_tree(dir)
-    local r = vim.system({ "git", "-C", dir, "rev-parse", "--path-format=absolute",
-      "--git-common-dir", "--show-toplevel" }, { text = true }):wait()
-    local common, top = (r.stdout or ""):match("^(.-)\n(.-)\n")
-    if r.code == 0 and common then return common, top end
-  end
-
-  -- The text itself, once the agent's directory is known: a path relative to
-  -- it ("src/main.c:L3-L9 "), so it is the path the agent would write; the
-  -- full path for a file outside it. Both sides resolved first, so a link in
-  -- either path does not hide that one is inside the other. An agent working
-  -- in another worktree of the same repository is pointed at its own copy of
-  -- the file: the same path from the top of its worktree.
-  local function agent_text(req, dir)
-    local where
-    if req.file then
-      local file = uv.fs_realpath(req.file) or vim.fn.fnamemodify(req.file, ":p")
-      local base = dir and dir ~= "" and (uv.fs_realpath(dir) or dir) or nil
-      where = base and vim.fs.relpath(base, file)
-      if base and not where then
-        local mine_repo, mine_top = git_tree(vim.fs.dirname(file))
-        local its_repo, its_top = git_tree(base)
-        if mine_repo and mine_repo == its_repo and mine_top ~= its_top then
-          file = vim.fs.joinpath(its_top, vim.fs.relpath(mine_top, file))
-          where = vim.fs.relpath(base, file)
+    -- The text itself, once the agent's directory is known: a path relative to
+    -- it ("src/main.c:L3-L9 "), so it is the path the agent would write; the
+    -- full path for a file outside it. Both sides resolved first, so a link in
+    -- either path does not hide that one is inside the other. An agent working
+    -- in another worktree of the same repository is pointed at its own copy of
+    -- the file: the same path from the top of its worktree.
+    local function agent_text(req, dir)
+      local where
+      if req.file then
+        local file = uv.fs_realpath(req.file) or vim.fn.fnamemodify(req.file, ":p")
+        local base = dir and dir ~= "" and (uv.fs_realpath(dir) or dir) or nil
+        where = base and vim.fs.relpath(base, file)
+        if base and not where then
+          local mine_repo, mine_top = git_tree(vim.fs.dirname(file))
+          local its_repo, its_top = git_tree(base)
+          if mine_repo and mine_repo == its_repo and mine_top ~= its_top then
+            file = vim.fs.joinpath(its_top, vim.fs.relpath(mine_top, file))
+            where = vim.fs.relpath(base, file)
+          end
         end
+        where = where or file
+        if req.l1 then where = where .. ":L" .. req.l1 .. (req.l2 > req.l1 and ("-L" .. req.l2) or "") end
       end
-      where = where or file
-      if req.l1 then where = where .. ":L" .. req.l1 .. (req.l2 > req.l1 and ("-L" .. req.l2) or "") end
+      if not req.lines then return where .. " " end
+      local fence = "```"
+      for _, l in ipairs(req.lines) do
+        while l:find(fence, 1, true) do fence = fence .. "`" end   -- code that holds ``` itself
+      end
+      return (("%s\n%s%s\n%s\n%s\n"):format(where or "", fence, req.ft,
+        table.concat(req.lines, "\n"), fence):gsub("^\n", ""))
     end
-    if not req.lines then return where .. " " end
-    local fence = "```"
-    for _, l in ipairs(req.lines) do
-      while l:find(fence, 1, true) do fence = fence .. "`" end   -- code that holds ``` itself
+
+    -- One message for the result; a note when the buffer has unsaved edits,
+    -- since the agent reads the file as it is on disk.
+    local function report(msg, req)
+      local chunks = { { msg } }
+      if req and req.modified and req.file then
+        chunks[2] = { " (unsaved edits: the agent reads the file on disk)", "WarningMsg" }
+      end
+      vim.api.nvim_echo(chunks, false, {})
     end
-    return (("%s\n%s%s\n%s\n%s\n"):format(where or "", fence, req.ft,
-      table.concat(req.lines, "\n"), fence):gsub("^\n", ""))
-  end
 
-  -- One message for the result; a note when the buffer has unsaved edits,
-  -- since the agent reads the file as it is on disk.
-  local function report(msg, req)
-    local chunks = { { msg } }
-    if req and req.modified and req.file then
-      chunks[2] = { " (unsaved edits: the agent reads the file on disk)", "WarningMsg" }
+    -- tmux --------------------------------------------------------------------
+    -- The chosen pane is kept as an option of our own pane (@longhand_target),
+    -- so it lasts as long as this pane and needs no file.
+    local function tmux(args, stdin)
+      local r = vim.system(vim.list_extend({ "tmux" }, args), { text = true, stdin = stdin, timeout = 3000 }):wait()
+      return r.code == 0, vim.trim(r.stdout or ""), vim.trim(r.stderr or "")
     end
-    vim.api.nvim_echo(chunks, false, {})
-  end
-
-  -- tmux --------------------------------------------------------------------
-  -- The chosen pane is kept as an option of our own pane (@longhand_target),
-  -- so it lasts as long as this pane and needs no file.
-  local function tmux(args, stdin)
-    local r = vim.system(vim.list_extend({ "tmux" }, args), { text = true, stdin = stdin, timeout = 3000 }):wait()
-    return r.code == 0, vim.trim(r.stdout or ""), vim.trim(r.stderr or "")
-  end
-  local SELF = vim.env.TMUX_PANE
-  local function target()
-    local ok, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_target" })
-    if not ok or id == "" or id == SELF then return nil end
-    -- Closed since? (tmux answers for a missing pane too, with another one.)
-    local _, still = tmux({ "display", "-p", "-t", id, "#{pane_id}" })
-    if still ~= id then return nil end
-    return id
-  end
-
-  -- Paste into pane id, the path written relative to that pane's directory.
-  -- -p: as a bracketed paste, so the agent sees one paste, not typing.
-  local function paste_tmux(req, id)
-    local _, info = tmux({ "display", "-p", "-t", id,
-      "#{pane_current_path}\t#{window_index}.#{pane_index} #{pane_current_command}" })
-    local dir, name = info:match("^(.-)\t(.*)$")
-    if not tmux({ "load-buffer", "-b", "longhand", "-" }, agent_text(req, dir))
-      or not tmux({ "paste-buffer", "-p", "-d", "-b", "longhand", "-t", id }) then
-      return notify("Could not paste into tmux pane " .. id .. ".", vim.log.levels.ERROR)
+    local SELF = vim.env.TMUX_PANE
+    local function target()
+      local ok, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_target" })
+      if not ok or id == "" or id == SELF then return nil end
+      -- Closed since? (tmux answers for a missing pane too, with another one.)
+      local _, still = tmux({ "display", "-p", "-t", id, "#{pane_id}" })
+      if still ~= id then return nil end
+      return id
     end
-    report("Sent to " .. (name or id), req)
-  end
 
-  -- tmux's own pane picker, the one prefix-q shows: big numbers on every pane
-  -- of this window; a digit or a mouse click on a pane chooses it, Esc gives
-  -- up. The command tmux runs for the chosen pane (%1 is its ID; %% would be
-  -- replaced only once) only notes the choice on this pane. Without -b the
-  -- tmux command returns when the numbers go away, chosen or not; Neovim then
-  -- reads the note and does the rest itself, so it always knows the outcome.
-  local picking = false
-  local function pick_and_paste(req)
-    if picking then return end
-    picking = true
-    tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
-    vim.api.nvim_echo({ { "Choose the agent's pane: press its number (Esc cancels)." } }, false, {})
-    vim.system({ "tmux", "display-panes", "-d", "0", "set -p @longhand_picked '%1'" }, {}, function()
-      vim.schedule(function()
-        picking = false
-        local _, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_picked" })
-        tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
-        if id == "" then return report("Cancelled; nothing sent.") end
-        if id == SELF then return report("Not sent: that is this pane.") end
-        tmux({ "set", "-p", "-t", SELF, "@longhand_target", id })
-        paste_tmux(req, id)
+    -- Paste into pane id, the path written relative to that pane's directory.
+    -- -p: as a bracketed paste, so the agent sees one paste, not typing.
+    local function paste_tmux(req, id)
+      local _, info = tmux({ "display", "-p", "-t", id,
+        "#{pane_current_path}\t#{window_index}.#{pane_index} #{pane_current_command}" })
+      local dir, name = info:match("^(.-)\t(.*)$")
+      if not tmux({ "load-buffer", "-b", "longhand", "-" }, agent_text(req, dir))
+        or not tmux({ "paste-buffer", "-p", "-d", "-b", "longhand", "-t", id }) then
+        return notify("Could not paste into tmux pane " .. id .. ".", vim.log.levels.ERROR)
+      end
+      report("Sent to " .. (name or id), req)
+    end
+
+    -- tmux's own pane picker, the one prefix-q shows: big numbers on every pane
+    -- of this window; a digit or a mouse click on a pane chooses it, Esc gives
+    -- up. The command tmux runs for the chosen pane (%1 is its ID; %% would be
+    -- replaced only once) only notes the choice on this pane. Without -b the
+    -- tmux command returns when the numbers go away, chosen or not; Neovim then
+    -- reads the note and does the rest itself, so it always knows the outcome.
+    local picking = false
+    local function pick_and_paste(req)
+      if picking then return end
+      picking = true
+      tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
+      vim.api.nvim_echo({ { "Choose the agent's pane: press its number (Esc cancels)." } }, false, {})
+      vim.system({ "tmux", "display-panes", "-d", "0", "set -p @longhand_picked '%1'" }, {}, function()
+        vim.schedule(function()
+          picking = false
+          local _, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_picked" })
+          tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
+          if id == "" then return report("Cancelled; nothing sent.") end
+          if id == SELF then return report("Not sent: that is this pane.") end
+          tmux({ "set", "-p", "-t", SELF, "@longhand_target", id })
+          paste_tmux(req, id)
+        end)
       end)
+    end
+
+    local function send_tmux(req)
+      local id = target()
+      if id then paste_tmux(req, id) else pick_and_paste(req) end
+    end
+
+    -- Every pane but this one, from all windows: for an agent in a window not
+    -- on screen, or to change the pane chosen before.
+    local function choose_tmux()
+      local ok, out = tmux({ "list-panes", "-a", "-F",
+        "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command}\t#{pane_current_path}" })
+      if not ok then return notify("tmux did not list its panes.", vim.log.levels.ERROR) end
+      local panes = {}
+      for line in out:gmatch("[^\n]+") do
+        local p = vim.split(line, "\t", { plain = true })
+        if p[1] ~= SELF then panes[#panes + 1] = p end
+      end
+      if #panes == 0 then return notify("No other tmux pane: open one and start the agent there.", vim.log.levels.WARN) end
+      local cur = target()
+      vim.ui.select(panes, {
+        prompt = "Send to which pane?",
+        format_item = function(p)
+          return ("%s  %-10s %s%s"):format(p[2], p[3], vim.fn.fnamemodify(p[4], ":~"), p[1] == cur and "   (current)" or "")
+        end,
+      }, function(p)
+        vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
+        if not p then return end
+        tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
+        report(Keys.keytext("agent.send") .. " now sends to " .. p[2] .. " " .. p[3])
+      end)
+    end
+
+    -- Outside tmux: the agent in a terminal window on the right ---------------
+    -- Which agent: SETTINGS.agent_cmd when it is set; otherwise the one chosen
+    -- from the menu below, kept by name in the global LONGHAND_AGENT. Neovim
+    -- saves global variables with all-capital names in its ShaDa file (the "!"
+    -- in the default 'shada'), so the choice lasts across sessions without a
+    -- file of our own.
+    --
+    -- The menu: a few widely used terminal agents, then SETTINGS.agents (an
+    -- entry with the same name replaces the built-in one). Each is a name, the
+    -- command (split at spaces) and where its installation is described.
+    -- DeepSeek Harness's own command, dsh, starts a profile; its terminal
+    -- interface is a plugin the user installs into the "tui" profile (dsh plugin
+    -- --profile tui add <plugin>). Should that change, an entry
+    -- { "DeepSeek Harness (dsh)", "<new command>" } in SETTINGS.agents replaces
+    -- this one.
+    local AGENTS = {
+      { "DeepSeek Harness (dsh)", "dsh --profile tui", "https://github.com/deepseek-ai/deepseek-harness" },
+      { "Codex",                  "codex",             "https://github.com/openai/codex" },
+      { "Claude Code",            "claude",            "https://github.com/anthropics/claude-code" },
+      { "Gemini CLI",             "gemini",            "https://github.com/google-gemini/gemini-cli" },
+    }
+    local function agent_list()
+      local list = vim.deepcopy(AGENTS)
+      for _, mine in ipairs(SETTINGS.agents or {}) do
+        local at = #list + 1
+        for i, a in ipairs(list) do
+          if a[1] == mine[1] then at = i end
+        end
+        list[at] = mine
+      end
+      return list
+    end
+    local function argv(cmd) return vim.split(cmd or "", " ", { trimempty = true }) end
+    local function installed(cmd) local prog = argv(cmd)[1]; return prog ~= nil and exe(prog) end
+    -- The agent to run: { name, command }, or nil when none is chosen yet.
+    local function agent_wanted()
+      if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
+        return { argv(SETTINGS.agent_cmd)[1], SETTINGS.agent_cmd }
+      end
+      for _, a in ipairs(agent_list()) do
+        if a[1] == vim.g.LONGHAND_AGENT then return a end
+      end
+    end
+
+    local agent = { buf = nil, win = nil, dir = nil, name = nil }
+    local function agent_alive()
+      return agent.buf and vim.api.nvim_buf_is_valid(agent.buf)
+        and vim.fn.jobwait({ vim.bo[agent.buf].channel }, 0)[1] == -1
+    end
+    local function agent_stop()
+      if agent.buf and vim.api.nvim_buf_is_valid(agent.buf) then
+        pcall(vim.fn.jobstop, vim.bo[agent.buf].channel)
+        vim.api.nvim_buf_delete(agent.buf, { force = true })   -- closes its window too
+      end
+      agent.buf, agent.win = nil, nil
+    end
+    -- In the agent's terminal every Esc belongs to the agent: agents use it to
+    -- interrupt, and Codex reads Esc Esc as "edit the previous message". So
+    -- Esc goes through unchanged, and Ctrl+Q leaves Terminal mode instead (as
+    -- in sidekick.nvim; none of the listed agents uses Ctrl+Q). Neovim's own
+    -- Ctrl+\ Ctrl+N works as well.
+    local function agent_keys(buf)
+      Keys.bind("agent.esc", "<Esc>", { buffer = buf })
+      Keys.bind("agent.leave", [[<C-\><C-n>]], { buffer = buf })
+    end
+    -- Show the agent's window, starting the agent first when none is running.
+    -- Paths sent to it are relative to the directory it was started in.
+    local function agent_show(focus, wanted)
+      if agent.win and vim.api.nvim_win_is_valid(agent.win) then
+        if focus then vim.api.nvim_set_current_win(agent.win); vim.cmd.startinsert() end
+        return
+      end
+      local from = vim.api.nvim_get_current_win()
+      vim.cmd("botright vsplit")
+      vim.cmd("vertical resize " .. math.max(60, math.floor(vim.o.columns * 0.4)))
+      agent.win = vim.api.nvim_get_current_win()
+      if agent_alive() then
+        vim.api.nvim_win_set_buf(agent.win, agent.buf)
+      else
+        agent.buf, agent.dir, agent.name = vim.api.nvim_create_buf(false, true), vim.fn.getcwd(), wanted[1]
+        vim.api.nvim_win_set_buf(agent.win, agent.buf)
+        vim.fn.jobstart(argv(wanted[2]), { term = true, cwd = agent.dir })
+        vim.bo[agent.buf].bufhidden = "hide"
+        agent_keys(agent.buf)
+      end
+      vim.wo[agent.win].number, vim.wo[agent.win].relativenumber = false, false
+      if focus then vim.cmd.startinsert() else vim.api.nvim_set_current_win(from) end
+    end
+
+    -- The menu. then(a) runs with the agent chosen, once it is installed and
+    -- saved. Choosing another agent while one runs here asks before ending it.
+    local function agent_choose(then_)
+      if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
+        return notify(("agent_cmd in SETTINGS decides the agent (%s); set it to \"\" to choose from the menu.")
+          :format(SETTINGS.agent_cmd), vim.log.levels.INFO)
+      end
+      vim.ui.select(agent_list(), {
+        prompt = "Which agent should " .. Keys.keytext("agent.terminal") .. " run?",
+        format_item = function(a)
+          local mark = a[1] == vim.g.LONGHAND_AGENT and "   (current)" or ""
+          return ("%-24s %-20s%s%s"):format(a[1], a[2], installed(a[2]) and "" or "   not installed", mark)
+        end,
+      }, function(a)
+        vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
+        if not a then return end
+        if not installed(a[2]) then
+          return notify(("%s is not installed (%s not found on PATH)%s"):format(a[1], argv(a[2])[1] or a[2],
+            a[3] and ("; how to install it: " .. a[3]) or "."), vim.log.levels.WARN)
+        end
+        if agent_alive() and agent.name ~= a[1] then
+          local ok = vim.fn.confirm(("End %s, which is running here, and use %s?"):format(agent.name, a[1]),
+            "&End it\n&Keep it", 2) == 1
+          vim.cmd.redraw()   -- clear the question, or the next message waits for Enter
+          if not ok then return notify(agent.name .. " keeps running; nothing changed.", vim.log.levels.INFO) end
+          agent_stop()
+        end
+        vim.g.LONGHAND_AGENT = a[1]
+        if then_ then then_(a) else
+          vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and (" for " .. Keys.keytext("agent.terminal") .. " outside tmux.") or
+            ("; " .. Keys.keytext("agent.terminal") .. " starts it.")) } }, false, {})
+        end
+      end)
+    end
+    choose_agent = agent_choose
+
+    local function agent_toggle()
+      if agent.win and vim.api.nvim_win_is_valid(agent.win) then
+        return vim.api.nvim_win_close(agent.win, false)
+      end
+      if agent_alive() then return agent_show(true) end
+      local wanted = agent_wanted()
+      if not wanted then return agent_choose(function(a) agent_show(true, a) end) end
+      if not installed(wanted[2]) then
+        return notify(("%s is not installed (or not on PATH).%s"):format(argv(wanted[2])[1] or wanted[2],
+          wanted[3] and (" How to install it: " .. wanted[3]) or ""), vim.log.levels.ERROR)
+      end
+      agent_show(true, wanted)
+    end
+    local function send_builtin(req)
+      if not agent_alive() then
+        return notify(("No agent running here: %s starts it, then %s sends."):format(Keys.keytext("agent.terminal"), Keys.keytext("agent.send")),
+          vim.log.levels.WARN)
+      end
+      agent_show(false)
+      -- Put into the terminal buffer: Neovim passes it to the agent as a paste
+      -- (bracketed when the agent asked for it), as tmux's paste-buffer -p does.
+      local text = agent_text(req, agent.dir)
+      vim.api.nvim_buf_call(agent.buf, function()
+        vim.api.nvim_put(vim.split(text, "\n", { plain = true }), "c", false, true)
+      end)
+      report("Sent to " .. agent.name, req)
+    end
+
+    -- Keys --------------------------------------------------------------------
+    local function send(l1, l2)
+      local req, why = agent_request(l1, l2)
+      if not req then return notify(why, vim.log.levels.WARN) end
+      if SELF then send_tmux(req) else send_builtin(req) end
+    end
+    Keys.bind("agent.send", function() send() end)
+    Keys.bind("agent.send_selection", function()
+      local l1, l2 = vim.fn.line("v"), vim.fn.line(".")
+      vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
+      send(l1, l2)
+    end)
+    -- "Where sends go": the pane inside tmux, the agent program outside.
+    Keys.bind("agent.choose", function()
+      if SELF then choose_tmux() else agent_choose() end
+    end)
+    Keys.bind("agent.terminal", function()
+      if SELF then
+        return notify(("Inside tmux the agent runs in a pane of its own; %s sends to it."):format(Keys.keytext("agent.send")),
+          vim.log.levels.INFO)
+      end
+      agent_toggle()
     end)
   end
-
-  local function send_tmux(req)
-    local id = target()
-    if id then paste_tmux(req, id) else pick_and_paste(req) end
-  end
-
-  -- Every pane but this one, from all windows: for an agent in a window not
-  -- on screen, or to change the pane chosen before.
-  local function choose_tmux()
-    local ok, out = tmux({ "list-panes", "-a", "-F",
-      "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_command}\t#{pane_current_path}" })
-    if not ok then return notify("tmux did not list its panes.", vim.log.levels.ERROR) end
-    local panes = {}
-    for line in out:gmatch("[^\n]+") do
-      local p = vim.split(line, "\t", { plain = true })
-      if p[1] ~= SELF then panes[#panes + 1] = p end
-    end
-    if #panes == 0 then return notify("No other tmux pane: open one and start the agent there.", vim.log.levels.WARN) end
-    local cur = target()
-    vim.ui.select(panes, {
-      prompt = "Send to which pane?",
-      format_item = function(p)
-        return ("%s  %-10s %s%s"):format(p[2], p[3], vim.fn.fnamemodify(p[4], ":~"), p[1] == cur and "   (current)" or "")
-      end,
-    }, function(p)
-      vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
-      if not p then return end
-      tmux({ "set", "-p", "-t", SELF, "@longhand_target", p[1] })
-      report(keytext("agent.send") .. " now sends to " .. p[2] .. " " .. p[3])
-    end)
-  end
-
-  -- Outside tmux: the agent in a terminal window on the right ---------------
-  -- Which agent: SETTINGS.agent_cmd when it is set; otherwise the one chosen
-  -- from the menu below, kept by name in the global LONGHAND_AGENT. Neovim
-  -- saves global variables with all-capital names in its ShaDa file (the "!"
-  -- in the default 'shada'), so the choice lasts across sessions without a
-  -- file of our own.
-  --
-  -- The menu: a few widely used terminal agents, then SETTINGS.agents (an
-  -- entry with the same name replaces the built-in one). Each is a name, the
-  -- command (split at spaces) and where its installation is described.
-  -- DeepSeek Harness's own command, dsh, starts a profile; its terminal
-  -- interface is a plugin the user installs into the "tui" profile (dsh plugin
-  -- --profile tui add <plugin>). Should that change, an entry
-  -- { "DeepSeek Harness (dsh)", "<new command>" } in SETTINGS.agents replaces
-  -- this one.
-  local AGENTS = {
-    { "DeepSeek Harness (dsh)", "dsh --profile tui", "https://github.com/deepseek-ai/deepseek-harness" },
-    { "Codex",                  "codex",             "https://github.com/openai/codex" },
-    { "Claude Code",            "claude",            "https://github.com/anthropics/claude-code" },
-    { "Gemini CLI",             "gemini",            "https://github.com/google-gemini/gemini-cli" },
-  }
-  local function agent_list()
-    local list = vim.deepcopy(AGENTS)
-    for _, mine in ipairs(SETTINGS.agents or {}) do
-      local at = #list + 1
-      for i, a in ipairs(list) do
-        if a[1] == mine[1] then at = i end
-      end
-      list[at] = mine
-    end
-    return list
-  end
-  local function argv(cmd) return vim.split(cmd or "", " ", { trimempty = true }) end
-  local function installed(cmd) local prog = argv(cmd)[1]; return prog ~= nil and exe(prog) end
-  -- The agent to run: { name, command }, or nil when none is chosen yet.
-  local function agent_wanted()
-    if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
-      return { argv(SETTINGS.agent_cmd)[1], SETTINGS.agent_cmd }
-    end
-    for _, a in ipairs(agent_list()) do
-      if a[1] == vim.g.LONGHAND_AGENT then return a end
-    end
-  end
-
-  local agent = { buf = nil, win = nil, dir = nil, name = nil }
-  local function agent_alive()
-    return agent.buf and vim.api.nvim_buf_is_valid(agent.buf)
-      and vim.fn.jobwait({ vim.bo[agent.buf].channel }, 0)[1] == -1
-  end
-  local function agent_stop()
-    if agent.buf and vim.api.nvim_buf_is_valid(agent.buf) then
-      pcall(vim.fn.jobstop, vim.bo[agent.buf].channel)
-      vim.api.nvim_buf_delete(agent.buf, { force = true })   -- closes its window too
-    end
-    agent.buf, agent.win = nil, nil
-  end
-  -- In the agent's terminal every Esc belongs to the agent: agents use it to
-  -- interrupt, and Codex reads Esc Esc as "edit the previous message". So
-  -- Esc goes through unchanged, and Ctrl+Q leaves Terminal mode instead (as
-  -- in sidekick.nvim; none of the listed agents uses Ctrl+Q). Neovim's own
-  -- Ctrl+\ Ctrl+N works as well.
-  local function agent_keys(buf)
-    bind("agent.esc", "<Esc>", { buffer = buf })
-    bind("agent.leave", [[<C-\><C-n>]], { buffer = buf })
-  end
-  -- Show the agent's window, starting the agent first when none is running.
-  -- Paths sent to it are relative to the directory it was started in.
-  local function agent_show(focus, wanted)
-    if agent.win and vim.api.nvim_win_is_valid(agent.win) then
-      if focus then vim.api.nvim_set_current_win(agent.win); vim.cmd.startinsert() end
-      return
-    end
-    local from = vim.api.nvim_get_current_win()
-    vim.cmd("botright vsplit")
-    vim.cmd("vertical resize " .. math.max(60, math.floor(vim.o.columns * 0.4)))
-    agent.win = vim.api.nvim_get_current_win()
-    if agent_alive() then
-      vim.api.nvim_win_set_buf(agent.win, agent.buf)
-    else
-      agent.buf, agent.dir, agent.name = vim.api.nvim_create_buf(false, true), vim.fn.getcwd(), wanted[1]
-      vim.api.nvim_win_set_buf(agent.win, agent.buf)
-      vim.fn.jobstart(argv(wanted[2]), { term = true, cwd = agent.dir })
-      vim.bo[agent.buf].bufhidden = "hide"
-      agent_keys(agent.buf)
-    end
-    vim.wo[agent.win].number, vim.wo[agent.win].relativenumber = false, false
-    if focus then vim.cmd.startinsert() else vim.api.nvim_set_current_win(from) end
-  end
-
-  -- The menu. then(a) runs with the agent chosen, once it is installed and
-  -- saved. Choosing another agent while one runs here asks before ending it.
-  local function agent_choose(then_)
-    if SETTINGS.agent_cmd and SETTINGS.agent_cmd ~= "" then
-      return notify(("agent_cmd in SETTINGS decides the agent (%s); set it to \"\" to choose from the menu.")
-        :format(SETTINGS.agent_cmd), vim.log.levels.INFO)
-    end
-    vim.ui.select(agent_list(), {
-      prompt = "Which agent should " .. keytext("agent.terminal") .. " run?",
-      format_item = function(a)
-        local mark = a[1] == vim.g.LONGHAND_AGENT and "   (current)" or ""
-        return ("%-24s %-20s%s%s"):format(a[1], a[2], installed(a[2]) and "" or "   not installed", mark)
-      end,
-    }, function(a)
-      vim.cmd.redraw()   -- clear the list, or the next message waits for Enter
-      if not a then return end
-      if not installed(a[2]) then
-        return notify(("%s is not installed (%s not found on PATH)%s"):format(a[1], argv(a[2])[1] or a[2],
-          a[3] and ("; how to install it: " .. a[3]) or "."), vim.log.levels.WARN)
-      end
-      if agent_alive() and agent.name ~= a[1] then
-        local ok = vim.fn.confirm(("End %s, which is running here, and use %s?"):format(agent.name, a[1]),
-          "&End it\n&Keep it", 2) == 1
-        vim.cmd.redraw()   -- clear the question, or the next message waits for Enter
-        if not ok then return notify(agent.name .. " keeps running; nothing changed.", vim.log.levels.INFO) end
-        agent_stop()
-      end
-      vim.g.LONGHAND_AGENT = a[1]
-      if then_ then then_(a) else
-        vim.api.nvim_echo({ { a[1] .. " is the agent now" .. (SELF and (" for " .. keytext("agent.terminal") .. " outside tmux.") or
-          ("; " .. keytext("agent.terminal") .. " starts it.")) } }, false, {})
-      end
-    end)
-  end
-  choose_agent = agent_choose
-
-  local function agent_toggle()
-    if agent.win and vim.api.nvim_win_is_valid(agent.win) then
-      return vim.api.nvim_win_close(agent.win, false)
-    end
-    if agent_alive() then return agent_show(true) end
-    local wanted = agent_wanted()
-    if not wanted then return agent_choose(function(a) agent_show(true, a) end) end
-    if not installed(wanted[2]) then
-      return notify(("%s is not installed (or not on PATH).%s"):format(argv(wanted[2])[1] or wanted[2],
-        wanted[3] and (" How to install it: " .. wanted[3]) or ""), vim.log.levels.ERROR)
-    end
-    agent_show(true, wanted)
-  end
-  local function send_builtin(req)
-    if not agent_alive() then
-      return notify(("No agent running here: %s starts it, then %s sends."):format(keytext("agent.terminal"), keytext("agent.send")),
-        vim.log.levels.WARN)
-    end
-    agent_show(false)
-    -- Put into the terminal buffer: Neovim passes it to the agent as a paste
-    -- (bracketed when the agent asked for it), as tmux's paste-buffer -p does.
-    local text = agent_text(req, agent.dir)
-    vim.api.nvim_buf_call(agent.buf, function()
-      vim.api.nvim_put(vim.split(text, "\n", { plain = true }), "c", false, true)
-    end)
-    report("Sent to " .. agent.name, req)
-  end
-
-  -- Keys --------------------------------------------------------------------
-  local function send(l1, l2)
-    local req, why = agent_request(l1, l2)
-    if not req then return notify(why, vim.log.levels.WARN) end
-    if SELF then send_tmux(req) else send_builtin(req) end
-  end
-  bind("agent.send", function() send() end)
-  bind("agent.send_selection", function()
-    local l1, l2 = vim.fn.line("v"), vim.fn.line(".")
-    vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
-    send(l1, l2)
-  end)
-  -- "Where sends go": the pane inside tmux, the agent program outside.
-  bind("agent.choose", function()
-    if SELF then choose_tmux() else agent_choose() end
-  end)
-  bind("agent.terminal", function()
-    if SELF then
-      return notify(("Inside tmux the agent runs in a pane of its own; %s sends to it."):format(keytext("agent.send")),
-        vim.log.levels.INFO)
-    end
-    agent_toggle()
-  end)
+  return { choose_agent = choose_agent }
 end
+local Agent = require("longhand.agent")
 
 -- ----------------------------------------------------------------------------
 -- 11b. Snippets and doc comments of your own
 -- ----------------------------------------------------------------------------
--- Longhand's file header, filehdr: Doxygen, so doxygen and clangd's hover both
--- read it. NASM and MASM take ; comments (in GNU as, ; separates statements).
--- ${LH_AUTHOR} is git's user.name, else $USER; the other variables are
--- LuaSnip's own (the VS Code ones).
-local BUILTIN_SNIPPETS
-do
-  local fields = { "@file      ${TM_FILENAME}", "@brief     ${1:what this file does}",
-    "@author    ${2:${LH_AUTHOR}}", "@version   ${3:0.1}",
-    "@date      ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}", "@copyright ${4:LICENSE}" }
-  local function header(open, mid, close)
-    local lines = { open }
-    for _, l in ipairs(fields) do lines[#lines + 1] = mid .. l end
-    vim.list_extend(lines, { close, "", "$0" })
-    return lines
-  end
-  local slash_star, semicolon = header("/**", " * ", " */"), header(";", "; ", ";")
-  BUILTIN_SNIPPETS = {
-    c = { filehdr = slash_star }, cpp = { filehdr = slash_star }, asm = { filehdr = slash_star },
-    nasm = { filehdr = semicolon }, masm = { filehdr = semicolon },
-  }
-end
-local file_headers = {}   -- filetype -> its parsed filehdr, for <leader>nf
-
--- SETTINGS.snippets on top of the built-in ones: a key may name several
--- filetypes ("c,cpp"); a key naming one filetype wins over one naming several,
--- and yours win over Longhand's. A snippet that is not text is reported and
--- left out; the rest still load.
-local function add_snippets(ls)
-  ls.env_namespace("LH", { vars = { AUTHOR = function()
-    local name = vim.trim(vim.fn.system({ "git", "config", "user.name" }))
-    return vim.v.shell_error == 0 and name ~= "" and name or (vim.env.USER or vim.env.USERNAME or "")
-  end } })
-  local by_ft = vim.deepcopy(BUILTIN_SNIPPETS)
-  local function fts(key) return select(2, key:gsub(",", "")) + 1 end
-  local keys = vim.tbl_keys(SETTINGS.snippets)
-  table.sort(keys, function(a, b) return fts(a) > fts(b) end)   -- "c,cpp" first, then "c" over it
-  for _, key in ipairs(keys) do
-    for ft in key:gmatch("[^,%s]+") do
-      by_ft[ft] = by_ft[ft] or {}
-      for trig, body in pairs(SETTINGS.snippets[key]) do by_ft[ft][trig] = body end
+package.preload["longhand.snippets"] = function()
+  -- Longhand's file header, filehdr: Doxygen, so doxygen and clangd's hover both
+  -- read it. NASM and MASM take ; comments (in GNU as, ; separates statements).
+  -- ${LH_AUTHOR} is git's user.name, else $USER; the other variables are
+  -- LuaSnip's own (the VS Code ones).
+  local BUILTIN_SNIPPETS
+  do
+    local fields = { "@file      ${TM_FILENAME}", "@brief     ${1:what this file does}",
+      "@author    ${2:${LH_AUTHOR}}", "@version   ${3:0.1}",
+      "@date      ${CURRENT_YEAR}-${CURRENT_MONTH}-${CURRENT_DATE}", "@copyright ${4:LICENSE}" }
+    local function header(open, mid, close)
+      local lines = { open }
+      for _, l in ipairs(fields) do lines[#lines + 1] = mid .. l end
+      vim.list_extend(lines, { close, "", "$0" })
+      return lines
     end
+    local slash_star, semicolon = header("/**", " * ", " */"), header(";", "; ", ";")
+    BUILTIN_SNIPPETS = {
+      c = { filehdr = slash_star }, cpp = { filehdr = slash_star }, asm = { filehdr = slash_star },
+      nasm = { filehdr = semicolon }, masm = { filehdr = semicolon },
+    }
   end
-  for ft, snippets in pairs(by_ft) do
-    local list = {}
-    for trig, body in pairs(snippets) do
-      -- A list of lines, or one string.
-      local text = type(body) == "string" and body
-        or type(body) == "table" and vim.iter(body):all(function(l) return type(l) == "string" end)
-        and table.concat(body, "\n")
-      local ok, snip = false, nil
-      if text then ok, snip = pcall(ls.parser.parse_snippet, trig, text) end
-      if ok then
-        list[#list + 1] = snip
-        if trig == "filehdr" then file_headers[ft] = { snip = snip, last = text:match("[^\n]*$") } end
-      else
-        settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
+  local file_headers = {}   -- filetype -> its parsed filehdr, for <leader>nf
+
+  -- SETTINGS.snippets on top of the built-in ones: a key may name several
+  -- filetypes ("c,cpp"); a key naming one filetype wins over one naming several,
+  -- and yours win over Longhand's. A snippet that is not text is reported and
+  -- left out; the rest still load.
+  local function add_snippets(ls)
+    ls.env_namespace("LH", { vars = { AUTHOR = function()
+      local name = vim.trim(vim.fn.system({ "git", "config", "user.name" }))
+      return vim.v.shell_error == 0 and name ~= "" and name or (vim.env.USER or vim.env.USERNAME or "")
+    end } })
+    local by_ft = vim.deepcopy(BUILTIN_SNIPPETS)
+    local function fts(key) return select(2, key:gsub(",", "")) + 1 end
+    local keys = vim.tbl_keys(SETTINGS.snippets)
+    table.sort(keys, function(a, b) return fts(a) > fts(b) end)   -- "c,cpp" first, then "c" over it
+    for _, key in ipairs(keys) do
+      for ft in key:gmatch("[^,%s]+") do
+        by_ft[ft] = by_ft[ft] or {}
+        for trig, body in pairs(SETTINGS.snippets[key]) do by_ft[ft][trig] = body end
       end
     end
-    ls.add_snippets(ft, list)
+    for ft, snippets in pairs(by_ft) do
+      local list = {}
+      for trig, body in pairs(snippets) do
+        -- A list of lines, or one string.
+        local text = type(body) == "string" and body
+          or type(body) == "table" and vim.iter(body):all(function(l) return type(l) == "string" end)
+          and table.concat(body, "\n")
+        local ok, snip = false, nil
+        if text then ok, snip = pcall(ls.parser.parse_snippet, trig, text) end
+        if ok then
+          list[#list + 1] = snip
+          if trig == "filehdr" then file_headers[ft] = { snip = snip, last = text:match("[^\n]*$") } end
+        else
+          settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
+        end
+      end
+      ls.add_snippets(ft, list)
+    end
   end
-end
 
--- <leader>nf: the file header at the top of the file, filehdr where the
--- filetype has one (C, C++, assembly), else neogen's.
-local function file_header()
-  local h = file_headers[vim.bo.filetype]
-  if not h then return require("neogen").generate({ type = "file" }) end
-  -- A header that ends on its own $0 line (Longhand's does) leaves the file's
-  -- first line there; any other gets an empty line of its own to expand into.
-  if not h.last:match("^%$%{?0%}?$") then vim.api.nvim_buf_set_lines(0, 0, 0, false, { "" }) end
-  require("luasnip").snip_expand(h.snip, { pos = { 0, 0 } })
-end
+  -- <leader>nf: the file header at the top of the file, filehdr where the
+  -- filetype has one (C, C++, assembly), else neogen's.
+  local function file_header()
+    local h = file_headers[vim.bo.filetype]
+    if not h then return require("neogen").generate({ type = "file" }) end
+    -- A header that ends on its own $0 line (Longhand's does) leaves the file's
+    -- first line there; any other gets an empty line of its own to expand into.
+    if not h.last:match("^%$%{?0%}?$") then vim.api.nvim_buf_set_lines(0, 0, 0, false, { "" }) end
+    require("luasnip").snip_expand(h.snip, { pos = { 0, 0 } })
+  end
 
--- <leader>p: what you yanked and deleted, newest first, in the finder; Enter
--- pastes the chosen one after the cursor, as p would (and [y / ]y then work).
-local function yank_history()
-  local history = require("yanky.history").all()
-  if #history == 0 then return notify("Nothing yanked yet.") end
-  local lines = {}
-  for i, entry in ipairs(history) do lines[i] = i .. "\t" .. (entry.regcontents:gsub("\n", "↵")) end
-  with_fzf(function()
-    require("fzf-lua").fzf_exec(lines, {
-      prompt = "Yank history> ",
-      fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
-      actions = { ["default"] = function(selected)
-        local entry = selected[1] and history[tonumber(selected[1]:match("^%d+"))]
-        if entry then require("yanky.picker").actions.put("p", false)(entry) end
-      end },
-    })
-  end)
-end
+  -- <leader>p: what you yanked and deleted, newest first, in the finder; Enter
+  -- pastes the chosen one after the cursor, as p would (and [y / ]y then work).
+  local function yank_history()
+    local history = require("yanky.history").all()
+    if #history == 0 then return notify("Nothing yanked yet.") end
+    local lines = {}
+    for i, entry in ipairs(history) do lines[i] = i .. "\t" .. (entry.regcontents:gsub("\n", "↵")) end
+    Provision.with_fzf(function()
+      require("fzf-lua").fzf_exec(lines, {
+        prompt = "Yank history> ",
+        fzf_opts = { ["--delimiter"] = "\t", ["--with-nth"] = "2.." },
+        actions = { ["default"] = function(selected)
+          local entry = selected[1] and history[tonumber(selected[1]:match("^%d+"))]
+          if entry then require("yanky.picker").actions.put("p", false)(entry) end
+        end },
+      })
+    end)
+  end
 
--- SETTINGS.doc_templates as neogen annotations. Each line is { item, text }:
--- item nil is a fixed line, else a neogen item by its lower-case name
--- ("parameter", "return", "tparam", …), its text repeated for each one found.
--- As with neogen's doxygen: no parameters, no parameter lines; nothing at all
--- to list, the fixed lines alone. Only functions use it: classes and types keep
--- neogen's default.
-local function neogen_languages()
-  local function doc_annotation(ft, lines)
-    local items = {}
-    for name, value in pairs(require("neogen.types.template").item) do items[name:lower()] = value end
-    local func, bare = { type = { "func" } }, { no_results = true, type = { "func" } }
-    local out = {}
-    for _, l in ipairs(lines) do
-      local item = l[1] and items[l[1]]
-      if l[1] and not item then
-        notify(("SETTINGS.doc_templates: %s: no item %q (left out)"):format(ft, l[1]), vim.log.levels.WARN)
-      elseif item then
-        out[#out + 1] = { item, l[2], func }
-      else
-        out[#out + 1] = { nil, l[2], func }
-        out[#out + 1] = { nil, l[2], bare }
+  -- SETTINGS.doc_templates as neogen annotations. Each line is { item, text }:
+  -- item nil is a fixed line, else a neogen item by its lower-case name
+  -- ("parameter", "return", "tparam", …), its text repeated for each one found.
+  -- As with neogen's doxygen: no parameters, no parameter lines; nothing at all
+  -- to list, the fixed lines alone. Only functions use it: classes and types keep
+  -- neogen's default.
+  local function neogen_languages()
+    local function doc_annotation(ft, lines)
+      local items = {}
+      for name, value in pairs(require("neogen.types.template").item) do items[name:lower()] = value end
+      local func, bare = { type = { "func" } }, { no_results = true, type = { "func" } }
+      local out = {}
+      for _, l in ipairs(lines) do
+        local item = l[1] and items[l[1]]
+        if l[1] and not item then
+          notify(("SETTINGS.doc_templates: %s: no item %q (left out)"):format(ft, l[1]), vim.log.levels.WARN)
+        elseif item then
+          out[#out + 1] = { item, l[2], func }
+        else
+          out[#out + 1] = { nil, l[2], func }
+          out[#out + 1] = { nil, l[2], bare }
+        end
+      end
+      -- neogen's default lines for the other kinds of node (class, type, file),
+      -- with functions taken out of the kinds each applies to.
+      local default = require("neogen.configurations." .. ft).template
+      for _, l in ipairs(default[default.annotation_convention] or {}) do
+        local opts = vim.deepcopy(l[3] or {})
+        opts.type = vim.tbl_filter(function(k) return k ~= "func" end, opts.type or { "class", "type", "file" })
+        if #opts.type > 0 then out[#out + 1] = { l[1], l[2], opts } end
+      end
+      return out
+    end
+    local languages = {}
+    for key, lines in pairs(SETTINGS.doc_templates) do
+      for ft in key:gmatch("[^,%s]+") do
+        if pcall(require, "neogen.configurations." .. ft) then
+          languages[ft] = { template = { annotation_convention = "longhand", longhand = doc_annotation(ft, lines) } }
+        else
+          notify(("SETTINGS.doc_templates: neogen has no %s"):format(ft), vim.log.levels.WARN)
+        end
       end
     end
-    -- neogen's default lines for the other kinds of node (class, type, file),
-    -- with functions taken out of the kinds each applies to.
-    local default = require("neogen.configurations." .. ft).template
-    for _, l in ipairs(default[default.annotation_convention] or {}) do
-      local opts = vim.deepcopy(l[3] or {})
-      opts.type = vim.tbl_filter(function(k) return k ~= "func" end, opts.type or { "class", "type", "file" })
-      if #opts.type > 0 then out[#out + 1] = { l[1], l[2], opts } end
-    end
-    return out
+    return languages
   end
-  local languages = {}
-  for key, lines in pairs(SETTINGS.doc_templates) do
-    for ft in key:gmatch("[^,%s]+") do
-      if pcall(require, "neogen.configurations." .. ft) then
-        languages[ft] = { template = { annotation_convention = "longhand", longhand = doc_annotation(ft, lines) } }
-      else
-        notify(("SETTINGS.doc_templates: neogen has no %s"):format(ft), vim.log.levels.WARN)
-      end
-    end
-  end
-  return languages
+  return { add_snippets = add_snippets, file_header = file_header, yank_history = yank_history, neogen_languages = neogen_languages }
 end
+local Snippets = require("longhand.snippets")
 
 -- ============================================================================
 -- 12. Plugins
 -- ============================================================================
-local lazypath = joinpath(DIR.data, "lazy", "lazy.nvim")
+package.preload["longhand.plugins"] = function()
+  local lazypath = joinpath(DIR.data, "lazy", "lazy.nvim")
 
--- lazy.nvim manages every plugin but itself: it is cloned here and held at
--- the LOCK's commit by hand (it will not move its own checkout while running).
-local function pin_lazy_self()
-  local want = (LOCK.plugins["lazy.nvim"] or {}).commit
-  if not want then return end
-  local head = vim.system({ "git", "-C", lazypath, "rev-parse", "HEAD" }, { text = true }):wait()
-  if vim.trim(head.stdout or "") == want then return end
-  if vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait().code ~= 0 then
-    vim.system({ "git", "-C", lazypath, "fetch", "-q", "origin" }):wait()
-    vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait()
+  -- lazy.nvim manages every plugin but itself: it is cloned here and held at
+  -- the LOCK's commit by hand (it will not move its own checkout while running).
+  local function pin_lazy_self()
+    local want = (LOCK.plugins["lazy.nvim"] or {}).commit
+    if not want then return end
+    local head = vim.system({ "git", "-C", lazypath, "rev-parse", "HEAD" }, { text = true }):wait()
+    if vim.trim(head.stdout or "") == want then return end
+    if vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait().code ~= 0 then
+      vim.system({ "git", "-C", lazypath, "fetch", "-q", "origin" }):wait()
+      vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait()
+    end
   end
-end
 
-if not uv.fs_stat(lazypath) then
-  local r = vim.system({ "git", "clone", "--filter=blob:none",
-    SETTINGS.github .. "/folke/lazy.nvim.git", lazypath }):wait()
-  if r.code ~= 0 then
-    vim.api.nvim_echo({ { "Longhand: cloning lazy.nvim failed — is git installed and GitHub reachable?\n"
-      .. (r.stderr or ""), "ErrorMsg" } }, true, {})
-    return
+  if not uv.fs_stat(lazypath) then
+    local r = vim.system({ "git", "clone", "--filter=blob:none",
+      SETTINGS.github .. "/folke/lazy.nvim.git", lazypath }):wait()
+    if r.code ~= 0 then
+      vim.api.nvim_echo({ { "Longhand: cloning lazy.nvim failed — is git installed and GitHub reachable?\n"
+        .. (r.stderr or ""), "ErrorMsg" } }, true, {})
+      return
+    end
+    pin_lazy_self()
   end
-  pin_lazy_self()
-end
--- 'runtimepath' (rtp) is the list of directories Neovim loads plugins and
--- Lua modules from; lazy.nvim must be on it before require("lazy") works.
-vim.opt.rtp:prepend(lazypath)
+  -- 'runtimepath' (rtp) is the list of directories Neovim loads plugins and
+  -- Lua modules from; lazy.nvim must be on it before require("lazy") works.
+  vim.opt.rtp:prepend(lazypath)
 
--- Statusline component: what is being fetched right now.
-local function provisioning_status()
-  local names = vim.tbl_keys(P.busy)
-  if #names == 0 then return "" end
-  table.sort(names)
-  return "⟳ " .. table.concat(names, " ")
-end
-
--- Each entry is a lazy.nvim "spec": a table describing one plugin.
---   [1] "owner/repo"  the GitHub repository (url = "..." for anywhere else)
---   lazy = false      load at start-up; most plugins load on first need instead:
---   event = "..."     ... when that autocmd event fires (VeryLazy: just after start-up)
---   cmd / ft / keys   ... when the command runs, the filetype opens, the key is pressed
---                         (keys entries are also mappings: { lhs, rhs, desc = ... })
---   dependencies      plugins loaded before this one
---   opts = { ... }    lazy.nvim calls require("<main module>").setup(opts)
---   config = fn       or call setup yourself, for anything opts cannot say
---   enabled = bool    false: declared but not installed or loaded
---   priority          load order among start-up plugins (colour schemes first)
--- Versions are not written here: the LOCK pins each plugin's commit.
--- <leader>gl / <leader>gL (diffview) and <leader>gg (vim-flog), below: the
--- history tab they opened, so that the same key closes it again and another
--- of them replaces it. Neither command toggles by itself: each opens a new
--- tab every time. Outside a git repository (judged from the current file's
--- directory, or Neovim's when there is no file) only a one-line note is
--- shown; if the plugin still refuses, its own reason, without the trace.
--- Only a tab that appeared is kept.
-local HISTORY = {
-  repo  = { open = "DiffviewFileHistory",   close = "DiffviewClose" },
-  file  = { open = "DiffviewFileHistory %", close = "DiffviewClose" },
-  graph = { open = "Flog",                  close = "tabclose" },
-}
--- The history view open: its tab, its kind and the tab it was opened from
--- (tab nil: none open).
-local history = { tab = nil, kind = nil, origin = nil }
--- The review <leader>gD opened: its tab and the tab it was opened from.
-local review = { tab = nil, origin = nil }
--- Run a plugin's command; when it fails, show its own one-line reason (e.g.
--- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
-local function run_quiet(cmd)
-  local ok, err = pcall(vim.cmd, cmd)
-  if not ok then
-    err = tostring(err)
-    notify(err:match("Vim:(.*)$") or err:match("line %d+: (.*)$") or err, vim.log.levels.WARN)
+  -- Statusline component: what is being fetched right now.
+  local function provisioning_status()
+    local names = vim.tbl_keys(Provision.P.busy)
+    if #names == 0 then return "" end
+    table.sort(names)
+    return "⟳ " .. table.concat(names, " ")
   end
-  return ok
-end
 
--- The repository a review key works in, found the way diffview finds it:
--- the current file's, else the current directory's. Returns its top-level
--- directory; nil and the directory tried first when neither is in one.
-local function repo_root()
-  local name = vim.api.nvim_buf_get_name(0)
-  local dirs = {}
-  if vim.bo.buftype == "" and name ~= "" then dirs[1] = vim.fs.dirname(name) end
-  dirs[#dirs + 1] = vim.fn.getcwd()
-  for _, dir in ipairs(dirs) do
-    local r = vim.system({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true }):wait()
-    if r.code == 0 and vim.trim(r.stdout) ~= "" then return vim.trim(r.stdout) end
+  -- Each entry is a lazy.nvim "spec": a table describing one plugin.
+  --   [1] "owner/repo"  the GitHub repository (url = "..." for anywhere else)
+  --   lazy = false      load at start-up; most plugins load on first need instead:
+  --   event = "..."     ... when that autocmd event fires (VeryLazy: just after start-up)
+  --   cmd / ft / keys   ... when the command runs, the filetype opens, the key is pressed
+  --                         (keys entries are also mappings: { lhs, rhs, desc = ... })
+  --   dependencies      plugins loaded before this one
+  --   opts = { ... }    lazy.nvim calls require("<main module>").setup(opts)
+  --   config = fn       or call setup yourself, for anything opts cannot say
+  --   enabled = bool    false: declared but not installed or loaded
+  --   priority          load order among start-up plugins (colour schemes first)
+  -- Versions are not written here: the LOCK pins each plugin's commit.
+  -- <leader>gl / <leader>gL (diffview) and <leader>gg (vim-flog), below: the
+  -- history tab they opened, so that the same key closes it again and another
+  -- of them replaces it. Neither command toggles by itself: each opens a new
+  -- tab every time. Outside a git repository (judged from the current file's
+  -- directory, or Neovim's when there is no file) only a one-line note is
+  -- shown; if the plugin still refuses, its own reason, without the trace.
+  -- Only a tab that appeared is kept.
+  local HISTORY = {
+    repo  = { open = "DiffviewFileHistory",   close = "DiffviewClose" },
+    file  = { open = "DiffviewFileHistory %", close = "DiffviewClose" },
+    graph = { open = "Flog",                  close = "tabclose" },
+  }
+  -- The history view open: its tab, its kind and the tab it was opened from
+  -- (tab nil: none open).
+  local history = { tab = nil, kind = nil, origin = nil }
+  -- The review <leader>gD opened: its tab and the tab it was opened from.
+  local review = { tab = nil, origin = nil }
+  -- Run a plugin's command; when it fails, show its own one-line reason (e.g.
+  -- git's "fatal: Not a valid object name …") instead of a Lua stack trace.
+  local function run_quiet(cmd)
+    local ok, err = pcall(vim.cmd, cmd)
+    if not ok then
+      err = tostring(err)
+      notify(err:match("Vim:(.*)$") or err:match("line %d+: (.*)$") or err, vim.log.levels.WARN)
+    end
+    return ok
   end
-  return nil, dirs[1]
-end
 
--- Close the view in `tab`, then go back to the tab the key was pressed in,
--- or, pressed inside the view, to the tab it was opened from: closing a tab
--- leaves you wherever Neovim chooses, and what opens next must be judged
--- from the file you were in.
-local function close_view(tab, cmd, from, origin)
-  vim.api.nvim_set_current_tabpage(tab)
-  run_quiet(cmd)
-  local back = from ~= tab and from or origin
-  if back and vim.api.nvim_tabpage_is_valid(back) then vim.api.nvim_set_current_tabpage(back) end
-end
-
--- One history view at a time, and it belongs to the tab it was opened from.
--- The same key pressed there, or inside the view, closes it; pressed in any
--- other tab, it closes the view and opens one for the file there. Another
--- kind replaces it wherever it is pressed.
-local function history_toggle(kind)
-  local from = vim.api.nvim_get_current_tabpage()
-  if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
-    local same = kind == history.kind and (from == history.tab or from == history.origin)
-    close_view(history.tab, HISTORY[history.kind].close, from, history.origin)
-    history.tab, history.kind, history.origin = nil, nil, nil
-    if same then return end
+  -- The repository a review key works in, found the way diffview finds it:
+  -- the current file's, else the current directory's. Returns its top-level
+  -- directory; nil and the directory tried first when neither is in one.
+  local function repo_root()
+    local name = vim.api.nvim_buf_get_name(0)
+    local dirs = {}
+    if vim.bo.buftype == "" and name ~= "" then dirs[1] = vim.fs.dirname(name) end
+    dirs[#dirs + 1] = vim.fn.getcwd()
+    for _, dir in ipairs(dirs) do
+      local r = vim.system({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true }):wait()
+      if r.code == 0 and vim.trim(r.stdout) ~= "" then return vim.trim(r.stdout) end
+    end
+    return nil, dirs[1]
   end
-  local root, tried = repo_root()
-  if not root then
-    return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
-  end
-  local before = vim.api.nvim_get_current_tabpage()
-  if not run_quiet(HISTORY[kind].open) then return end
-  local now = vim.api.nvim_get_current_tabpage()
-  if now ~= before then history.tab, history.kind, history.origin = now, kind, before end
-end
 
-local plugins = {
-  -- Look & feel ------------------------------------------------------------
-  {
-    "Tsuzat/NeoSolarized.nvim", lazy = false, priority = 1000,
-    config = function()
-      require("NeoSolarized").setup({
-        style = "dark", transparent = false, terminal_colors = true, enable_italics = true,
-      })
-      vim.o.background = "dark"
-      vim.cmd.colorscheme("NeoSolarized")
-    end,
-  },
-  { "nvim-tree/nvim-web-devicons", lazy = true },
-  {
-    "nvim-lualine/lualine.nvim", event = "VeryLazy",
-    opts = {
-      options = { theme = "solarized_dark", globalstatus = true },
-      sections = { lualine_x = { provisioning_status, "encoding", "fileformat", "filetype" } },
+  -- Close the view in `tab`, then go back to the tab the key was pressed in,
+  -- or, pressed inside the view, to the tab it was opened from: closing a tab
+  -- leaves you wherever Neovim chooses, and what opens next must be judged
+  -- from the file you were in.
+  local function close_view(tab, cmd, from, origin)
+    vim.api.nvim_set_current_tabpage(tab)
+    run_quiet(cmd)
+    local back = from ~= tab and from or origin
+    if back and vim.api.nvim_tabpage_is_valid(back) then vim.api.nvim_set_current_tabpage(back) end
+  end
+
+  -- One history view at a time, and it belongs to the tab it was opened from.
+  -- The same key pressed there, or inside the view, closes it; pressed in any
+  -- other tab, it closes the view and opens one for the file there. Another
+  -- kind replaces it wherever it is pressed.
+  local function history_toggle(kind)
+    local from = vim.api.nvim_get_current_tabpage()
+    if history.tab and vim.api.nvim_tabpage_is_valid(history.tab) then
+      local same = kind == history.kind and (from == history.tab or from == history.origin)
+      close_view(history.tab, HISTORY[history.kind].close, from, history.origin)
+      history.tab, history.kind, history.origin = nil, nil, nil
+      if same then return end
+    end
+    local root, tried = repo_root()
+    if not root then
+      return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
+    end
+    local before = vim.api.nvim_get_current_tabpage()
+    if not run_quiet(HISTORY[kind].open) then return end
+    local now = vim.api.nvim_get_current_tabpage()
+    if now ~= before then history.tab, history.kind, history.origin = now, kind, before end
+  end
+
+  local plugins = {
+    -- Look & feel ------------------------------------------------------------
+    {
+      "Tsuzat/NeoSolarized.nvim", lazy = false, priority = 1000,
+      config = function()
+        require("NeoSolarized").setup({
+          style = "dark", transparent = false, terminal_colors = true, enable_italics = true,
+        })
+        vim.o.background = "dark"
+        vim.cmd.colorscheme("NeoSolarized")
+      end,
     },
-  },
-  {
-    "folke/which-key.nvim", event = "VeryLazy",
-    opts = function()
-      -- The group names of KEYS.prefixes (section 1a); named in Visual mode
-      -- too where that mode has keys under them.
-      local spec = {}
-      for _, g in ipairs(KEYS.prefixes) do
-        if g.which_key ~= false then spec[#spec + 1] = { g[1], group = g[2], mode = g[3] } end
-      end
-      return { spec = spec }
-    end,
-  },
-  -- The enclosing function, loop or class stays at the top of the window as
-  -- you scroll through it: at most three lines, the outermost dropped first.
-  {
-    "nvim-treesitter/nvim-treesitter-context", enabled = SETTINGS.context, event = { "BufReadPost", "BufNewFile" },
-    opts = { max_lines = 3, multiline_threshold = 1, trim_scope = "outer" },
-    keys = lazy_keys({ { "toggle.context", function()
-      local tc = require("treesitter-context")
-      tc.toggle()
-      notify("Context at the top: " .. (tc.enabled() and "ON" or "OFF"))
-    end } }),
-  },
-  -- What you yank and delete is kept (across sessions, in ShaDa): right after a
-  -- paste, [y / ]y put the older / newer one in its place; <leader>p picks
-  -- one. The yank flash stays Longhand's own (TextYankPost); a paste flashes too.
-  {
-    "gbprod/yanky.nvim", enabled = SETTINGS.yank_history, event = "VeryLazy",
-    opts = { highlight = { on_yank = false, on_put = true, timer = 150 } },
-    keys = lazy_keys({
-      { "edit.paste_after", "<Plug>(YankyPutAfter)", remap = true },
-      { "edit.paste_before", "<Plug>(YankyPutBefore)", remap = true },
-      { "edit.yank_older", "<Plug>(YankyCycleForward)", remap = true },
-      { "edit.yank_newer", "<Plug>(YankyCycleBackward)", remap = true },
-      { "edit.yank_history", yank_history },
-    }),
-  },
-  {
-    "lukas-reineke/indent-blankline.nvim", main = "ibl", event = { "BufReadPost", "BufNewFile" },
-    opts = {
-      indent = { char = "│", tab_char = "│" },
-      scope = { enabled = true, show_start = false, show_end = false },
-      exclude = { filetypes = { "help", "longhand", "neo-tree", "lazy", "mason", "toggleterm", "fzf" } },
+    { "nvim-tree/nvim-web-devicons", lazy = true },
+    {
+      "nvim-lualine/lualine.nvim", event = "VeryLazy",
+      opts = {
+        options = { theme = "solarized_dark", globalstatus = true },
+        sections = { lualine_x = { provisioning_status, "encoding", "fileformat", "filetype" } },
+      },
     },
-    config = function(_, opts)
-      -- Borrow existing colours rather than hard-coding any.
-      vim.api.nvim_set_hl(0, "IblIndent", { link = "Comment" })
-      vim.api.nvim_set_hl(0, "IblScope", { link = "Function" })
-      require("ibl").setup(opts)
-    end,
-    keys = lazy_keys({ { "toggle.indent_guides", "<cmd>IBLToggle<CR>" } }),
-  },
-  {
-    "HiPhish/rainbow-delimiters.nvim", event = { "BufReadPost", "BufNewFile" },
-    submodules = false,   -- its only submodule is a test harness hosted off GitHub
-    config = function()
-      local function link()
-        for from, to in pairs({
-          RainbowDelimiterRed = "Identifier", RainbowDelimiterYellow = "Function",
-          RainbowDelimiterBlue = "Type", RainbowDelimiterOrange = "Statement",
-          RainbowDelimiterGreen = "Constant", RainbowDelimiterViolet = "PreProc",
-          RainbowDelimiterCyan = "Special",
-        }) do vim.api.nvim_set_hl(0, from, { link = to }) end
-      end
-      link()
-      vim.api.nvim_create_autocmd("ColorScheme", { callback = link })
-    end,
-  },
+    {
+      "folke/which-key.nvim", event = "VeryLazy",
+      opts = function()
+        -- The group names of KEYS.prefixes (section 1a); named in Visual mode
+        -- too where that mode has keys under them.
+        local spec = {}
+        for _, g in ipairs(KEYS.prefixes) do
+          if g.which_key ~= false then spec[#spec + 1] = { g[1], group = g[2], mode = g[3] } end
+        end
+        return { spec = spec }
+      end,
+    },
+    -- The enclosing function, loop or class stays at the top of the window as
+    -- you scroll through it: at most three lines, the outermost dropped first.
+    {
+      "nvim-treesitter/nvim-treesitter-context", enabled = SETTINGS.context, event = { "BufReadPost", "BufNewFile" },
+      opts = { max_lines = 3, multiline_threshold = 1, trim_scope = "outer" },
+      keys = Keys.lazy_keys({ { "toggle.context", function()
+        local tc = require("treesitter-context")
+        tc.toggle()
+        notify("Context at the top: " .. (tc.enabled() and "ON" or "OFF"))
+      end } }),
+    },
+    -- What you yank and delete is kept (across sessions, in ShaDa): right after a
+    -- paste, [y / ]y put the older / newer one in its place; <leader>p picks
+    -- one. The yank flash stays Longhand's own (TextYankPost); a paste flashes too.
+    {
+      "gbprod/yanky.nvim", enabled = SETTINGS.yank_history, event = "VeryLazy",
+      opts = { highlight = { on_yank = false, on_put = true, timer = 150 } },
+      keys = Keys.lazy_keys({
+        { "edit.paste_after", "<Plug>(YankyPutAfter)", remap = true },
+        { "edit.paste_before", "<Plug>(YankyPutBefore)", remap = true },
+        { "edit.yank_older", "<Plug>(YankyCycleForward)", remap = true },
+        { "edit.yank_newer", "<Plug>(YankyCycleBackward)", remap = true },
+        { "edit.yank_history", Snippets.yank_history },
+      }),
+    },
+    {
+      "lukas-reineke/indent-blankline.nvim", main = "ibl", event = { "BufReadPost", "BufNewFile" },
+      opts = {
+        indent = { char = "│", tab_char = "│" },
+        scope = { enabled = true, show_start = false, show_end = false },
+        exclude = { filetypes = { "help", "longhand", "neo-tree", "lazy", "mason", "toggleterm", "fzf" } },
+      },
+      config = function(_, opts)
+        -- Borrow existing colours rather than hard-coding any.
+        vim.api.nvim_set_hl(0, "IblIndent", { link = "Comment" })
+        vim.api.nvim_set_hl(0, "IblScope", { link = "Function" })
+        require("ibl").setup(opts)
+      end,
+      keys = Keys.lazy_keys({ { "toggle.indent_guides", "<cmd>IBLToggle<CR>" } }),
+    },
+    {
+      "HiPhish/rainbow-delimiters.nvim", event = { "BufReadPost", "BufNewFile" },
+      submodules = false,   -- its only submodule is a test harness hosted off GitHub
+      config = function()
+        local function link()
+          for from, to in pairs({
+            RainbowDelimiterRed = "Identifier", RainbowDelimiterYellow = "Function",
+            RainbowDelimiterBlue = "Type", RainbowDelimiterOrange = "Statement",
+            RainbowDelimiterGreen = "Constant", RainbowDelimiterViolet = "PreProc",
+            RainbowDelimiterCyan = "Special",
+          }) do vim.api.nvim_set_hl(0, from, { link = to }) end
+        end
+        link()
+        vim.api.nvim_create_autocmd("ColorScheme", { callback = link })
+      end,
+    },
 
-  -- Finding & exploring -----------------------------------------------------
-  {
-    "ibhagwan/fzf-lua", cmd = "FzfLua",
-    opts = function()
-      -- Patch debris never belongs in a file list.
-      local skip_fd = " --exclude '*.patch' --exclude '*.diff' --exclude '*.rej' --exclude '*.orig'"
-      local skip_rg = " -g '!*.patch' -g '!*.diff' -g '!*.rej' -g '!*.orig'"
-      return {
-        -- Enter on a file: finder_open (section 9), for files with a swap file.
-        actions = { files = { true, ["enter"] = finder_open } },
-        files = {
-          fd_opts = "--color=never --type f --type l --hidden --follow --exclude .git" .. skip_fd,
-          rg_opts = "--color=never --files --hidden --follow -g '!.git'" .. skip_rg,
+    -- Finding & exploring -----------------------------------------------------
+    {
+      "ibhagwan/fzf-lua", cmd = "FzfLua",
+      opts = function()
+        -- Patch debris never belongs in a file list.
+        local skip_fd = " --exclude '*.patch' --exclude '*.diff' --exclude '*.rej' --exclude '*.orig'"
+        local skip_rg = " -g '!*.patch' -g '!*.diff' -g '!*.rej' -g '!*.orig'"
+        return {
+          -- Enter on a file: finder_open (section 9), for files with a swap file.
+          actions = { files = { true, ["enter"] = Provision.finder_open } },
+          files = {
+            fd_opts = "--color=never --type f --type l --hidden --follow --exclude .git" .. skip_fd,
+            rg_opts = "--color=never --files --hidden --follow -g '!.git'" .. skip_rg,
+          },
+        }
+      end,
+      -- fzf_cmd (section 9): runs :FzfLua only once the fzf program is here.
+      keys = Keys.lazy_keys({
+        { "file.find", Provision.fzf_cmd("files") },
+        { "file.recent", Provision.fzf_cmd("oldfiles") },
+        { "buffer.list", Provision.fzf_cmd("buffers") },
+        { "search.grep", Provision.fzf_cmd("live_grep") },
+        -- One key, two modes: the word under the cursor, or in Visual mode the
+        -- selected text (mode() still says Visual while the key runs).
+        { "search.word", function()
+          Provision.with_fzf(function()
+            local visual = vim.fn.mode():find("^[vV\22]") ~= nil
+            require("fzf-lua")[visual and "grep_visual" or "grep_cword"]()
+          end)
+        end },
+        { "search.in_buffer", Provision.fzf_cmd("blines") },
+        { "search.open_files", Provision.fzf_cmd("lines") },
+        { "search.diagnostics", Provision.fzf_cmd("diagnostics_workspace") },
+        -- The same words as the comment parser marks, bar the ones code
+        -- often uses for other things (ERROR, TEST, INFO, FIX…).
+        { "search.todo", function()
+          Provision.with_fzf(function()
+            require("fzf-lua").grep({ regex = [[\b(TODO|FIXME|XXX|HACK|BUG|NOTE|WIP)\b]], prompt = "TODO> " })
+          end)
+        end },
+        { "search.resume", Provision.fzf_cmd("resume") },
+        { "config.help", Provision.fzf_cmd("helptags") },
+        { "config.keymaps", Provision.fzf_cmd("keymaps") },
+        { "config.commands", Provision.fzf_cmd("commands") },
+        { "config.pickers", Provision.fzf_cmd("builtin") },
+      }),
+    },
+    {
+      "nvim-neo-tree/neo-tree.nvim", branch = "v3.x", cmd = "Neotree",
+      dependencies = { "nvim-lua/plenary.nvim", "nvim-tree/nvim-web-devicons", "MunifTanjim/nui.nvim" },
+      opts = {
+        close_if_last_window = true,
+        -- The NERDTreeQuitOnOpen habit: the tree steps aside once a file is chosen.
+        event_handlers = { {
+          event = "file_opened",
+          handler = function() require("neo-tree.command").execute({ action = "close" }) end,
+        } },
+        filesystem = { follow_current_file = { enabled = true }, use_libuv_file_watcher = true },
+        window = { width = 34 },
+      },
+      keys = Keys.lazy_keys({ { "file.tree", "<cmd>Neotree toggle<CR>" } }),
+    },
+    {
+      "stevearc/oil.nvim", lazy = false,   -- lazy=false so `nvim some/dir` opens Oil
+      opts = {},
+      keys = Keys.lazy_keys({ { "file.oil", "<cmd>Oil<CR>" } }),
+    },
+    {
+      "hedyhli/outline.nvim", cmd = "Outline", opts = {},
+      keys = Keys.lazy_keys({ { "code.outline", "<cmd>Outline<CR>" } }),
+    },
+
+    -- Language intelligence ---------------------------------------------------
+    { "neovim/nvim-lspconfig", lazy = false },   -- provides lsp/*.lua definitions only
+    {
+      "mason-org/mason.nvim", lazy = false,
+      opts = {
+        PATH = "append",   -- a tool you installed yourself always takes precedence
+        ui = { border = "rounded" },
+        github = { download_url_template = SETTINGS.github .. "/%s/releases/download/%s/%s" },
+      },
+    },
+    { "nvim-treesitter/nvim-treesitter", branch = "main", lazy = false, build = ":TSUpdate" },
+    {
+      "saghen/blink.cmp", version = "1.*", lazy = false,   -- loaded early: it registers LSP capabilities
+      dependencies = { "rafamadriz/friendly-snippets", { "L3MON4D3/LuaSnip", version = "v2.*" } },
+      config = function()
+        local ls = require("luasnip")
+        if SETTINGS.snippet_tab then
+          -- <Tab> jumps while a snippet is active (below), so a snippet must
+          -- end once the cursor leaves it: otherwise <Tab> elsewhere would pull
+          -- the cursor back into its fields. Deleted snippets are dropped too.
+          ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
+          -- Leaving Insert (or Select) mode for Normal mode ends it as well, even
+          -- with the cursor still inside it. LuaSnip passes through Normal mode
+          -- for a moment when it selects a field, within the same keys; so the
+          -- check waits until those keys are done and ends the snippet only if
+          -- Normal mode is where they left the editor.
+          vim.api.nvim_create_autocmd("ModeChanged", {
+            pattern = "[is]:n",
+            callback = function()
+              vim.schedule(function()
+                if vim.api.nvim_get_mode().mode == "n" and (ls.jumpable(1) or ls.jumpable(-1)) then
+                  ls.unlink_current()
+                end
+              end)
+            end,
+          })
+        end
+        require("luasnip.loaders.from_vscode").lazy_load()
+        Snippets.add_snippets(ls)
+
+        require("blink.cmp").setup({
+          snippets = { preset = "luasnip" },
+          -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
+          -- accepts only an item selected that way. Nothing is preselected, so
+          -- <CR> with no selection is a plain newline: a word is never inserted
+          -- unseen. In a snippet (a function's arguments, say), <Tab>/<S-Tab>
+          -- move between its fields even while the menu is open, and the arrows
+          -- pick from the menu; with snippet_tab = false the menu comes first.
+          keymap = Keys.blink_keys({
+            ["complete.accept"]    = { "accept", "fallback" },
+            ["complete.next"]      = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
+                                       or { "select_next", "snippet_forward", "fallback" },
+            ["complete.prev"]      = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
+                                       or { "select_prev", "snippet_backward", "fallback" },
+            ["complete.down"]      = { "select_next", "fallback" },
+            ["complete.up"]        = { "select_prev", "fallback" },
+            ["complete.show"]      = { "show", "show_documentation", "hide_documentation" },
+            ["complete.cancel"]    = { "cancel", "fallback" },
+            ["complete.doc_up"]    = { "scroll_documentation_up", "fallback" },
+            ["complete.doc_down"]  = { "scroll_documentation_down", "fallback" },
+            ["complete.signature"] = { "show_signature", "hide_signature", "fallback" },
+          }),
+          completion = {
+            list = { selection = { preselect = false, auto_insert = false } },
+            documentation = { auto_show = true, auto_show_delay_ms = 300 },
+          },
+          -- The command line (: / ?) has blink's own settings, which preselect
+          -- the first item. With the menu already open (typing on after a
+          -- <Tab>), that item is only highlighted, not inserted, and <Tab>
+          -- moves past it to the second. Nothing preselected, as above: <Tab>
+          -- starts at the first. <Esc> / <C-c> leave the command line, <C-e>
+          -- closes the menu and keeps what was typed.
+          cmdline = { completion = { list = { selection = { preselect = false } } } },
+          signature = { enabled = true },
+          sources = { default = { "lsp", "path", "snippets", "buffer" } },
+          fuzzy = { implementation = "prefer_rust_with_warning" },
+        })
+      end,
+    },
+    {
+      "stevearc/conform.nvim", event = "BufWritePre", cmd = "ConformInfo",
+      opts = function()
+        local by_ft = {}
+        for _, L in pairs(Languages.LANGS) do
+          for ft, list in pairs(L.format) do
+            local entry = { unpack(list) }
+            if list.stop then entry.stop_after_first = true end
+            by_ft[ft] = entry
+          end
+        end
+        -- The default, unless the switch was already set: conform loads on the
+        -- first write, which must not undo an earlier <leader>tf or a setting
+        -- from elsewhere.
+        if vim.g.format_on_save == nil then vim.g.format_on_save = SETTINGS.format_on_save end
+
+        -- Format on save only in a style the project has adopted. A formatter
+        -- with no config rewrites the whole file in its own default style (tabs,
+        -- line breaks), so one saved edit in a project that never used it turns
+        -- into a diff of every line. On save, a formatter therefore runs only
+        -- when its own config file is found from the file's folder upward:
+        --   true      always: the language has one style (gofmt, rustfmt)
+        --   { … }     names: config file names; probe: name -> check of a
+        --             shared file (pyproject.toml, package.json) for the tool's
+        --             section; paths: files at a fixed place in a project folder
+        --   absent    never on save (shfmt: .editorconfig alone proves nothing)
+        -- Language servers format on save only where `lsp` says so (Java with
+        -- Eclipse formatter settings). <leader>cf formats by hand without limits.
+        local function has_key(json_key)
+          return function(path)
+            local ok, data = pcall(vim.json.decode, LC.read_file(path) or "")
+            return ok and type(data) == "table" and data[json_key] ~= nil
+          end
+        end
+        local function has_section(section)
+          return function(path) return (LC.read_file(path) or ""):find(section, 1, true) ~= nil end
+        end
+        local RUFF = { names = { "ruff.toml", ".ruff.toml" }, probe = { ["pyproject.toml"] = has_section("[tool.ruff") } }
+        local ON_SAVE = {
+          gofmt = true, goimports = true, rustfmt = true,
+          stylua = { names = { ".stylua.toml", "stylua.toml" } },
+          clang_format = { names = { ".clang-format", "_clang-format" } },
+          prettier = {
+            names = { ".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.json5",
+              ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.cts",
+              ".prettierrc.mts", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs",
+              "prettier.config.mjs", "prettier.config.ts", "prettier.config.cts", "prettier.config.mts" },
+            probe = { ["package.json"] = has_key("prettier") },
+          },
+          ruff_fix = RUFF, ruff_format = RUFF,
+          taplo = { names = { "taplo.toml", ".taplo.toml" } },
+          php_cs_fixer = { names = { ".php-cs-fixer.php", ".php-cs-fixer.dist.php" } },
+          sql_formatter = { names = { ".sql-formatter.json" } },
+          lsp = { java = { paths = { ".settings/org.eclipse.jdt.core.prefs" } } },
+        }
+        -- Does the folder `dir`, or one above it, hold a file that `rule` accepts?
+        local function adopted(rule, dir)
+          if rule == true then return true end
+          if type(rule) ~= "table" or not dir then return false end
+          if rule.paths then
+            -- vim.fs.parents(dir) yields the folders above dir, nearest first.
+            for _, d in ipairs(vim.list_extend({ dir }, vim.iter(vim.fs.parents(dir)):totable())) do
+              for _, rel in ipairs(rule.paths) do
+                if LC.lexists(joinpath(d, rel)) then return true end
+              end
+            end
+          end
+          if not (rule.names or rule.probe) then return false end
+          -- vim.fs.find with a function tests every file of each folder upward;
+          -- limit = 1 stops at the first match.
+          return #vim.fs.find(function(name, path)
+            if vim.tbl_contains(rule.names or {}, name) then return true end
+            local probe = rule.probe and rule.probe[name]
+            return probe ~= nil and probe(joinpath(path, name))
+          end, { upward = true, path = dir, type = "file", limit = 1 }) > 0
+        end
+
+        return {
+          formatters_by_ft = by_ft,
+          default_format_opts = { lsp_format = "fallback" },
+          -- Called before each write; returning nil skips formatting.
+          format_on_save = function(buf)
+            if not vim.g.format_on_save then return end
+            local file = vim.api.nvim_buf_get_name(buf)
+            local dir = file ~= "" and vim.fs.dirname(file) or nil
+            local ft = vim.bo[buf].filetype
+            local entry = by_ft[ft] or {}
+            local names = {}
+            for _, name in ipairs(entry) do   -- ipairs: the list, not its stop_after_first key
+              if adopted(ON_SAVE[name], dir) then names[#names + 1] = name end
+            end
+            local lsp = adopted(ON_SAVE.lsp[ft], dir)
+            if #names == 0 and not lsp then return end
+            -- `formatters` replaces the filetype's list for this run;
+            -- stop_after_first keeps "first available wins" (goimports/gofmt).
+            return { timeout_ms = 2000, formatters = names, stop_after_first = entry.stop_after_first,
+              lsp_format = lsp and "fallback" or "never" }
+          end,
+        }
+      end,
+      keys = Keys.lazy_keys({
+        { "code.format", function() require("conform").format({ timeout_ms = 2000 }) end },
+        { "toggle.format_on_save", function()
+          vim.g.format_on_save = not vim.g.format_on_save
+          notify("Format on save: " .. (vim.g.format_on_save and "ON" or "OFF"))
+        end },
+      }),
+    },
+    {
+      "danymat/neogen", cmd = "Neogen",
+      opts = function() return { snippet_engine = "luasnip", languages = Snippets.neogen_languages() } end,
+      keys = Keys.lazy_keys({
+        { "edit.doc_comment", function() require("neogen").generate() end },
+        { "edit.file_header", Snippets.file_header },
+      }),
+    },
+    { "windwp/nvim-autopairs", event = "InsertEnter", opts = { check_ts = false, disable_filetype = { "fzf", "vim" } } },
+    { "kylechui/nvim-surround", event = "VeryLazy", opts = {} },
+
+    -- Terminal, git, sessions ---------------------------------------------------
+    {
+      "akinsho/toggleterm.nvim", version = "*", event = "VeryLazy",
+      -- open_mapping takes a key or a list of keys; none at all is false.
+      opts = { open_mapping = #Keys.keys_of("terminal.toggle") > 0 and Keys.keys_of("terminal.toggle") or false,
+        direction = "float", start_in_insert = true, shade_terminals = true },
+    },
+    { "tpope/vim-fugitive", cmd = { "Git", "G", "Gdiffsplit", "Gvdiffsplit", "Gread", "Gwrite", "Gblame" } },
+    {
+      -- The commit graph with its branch lines, newest first: <CR> opens the
+      -- commit under the cursor, a shows every branch, g? lists the keys.
+      "rbong/vim-flog",
+      cmd = { "Flog", "Flogsplit", "Floggit" },
+      dependencies = { "tpope/vim-fugitive" },
+      keys = Keys.lazy_keys({ { "git.graph", function() history_toggle("graph") end } }),
+    },
+    {
+      -- Every changed file in one tab: the list on the left, a side-by-side diff
+      -- on the right, editable; - stages a file, R refreshes the list, g? lists
+      -- the keys. The maintained fork of sindrets/diffview.nvim (unmaintained
+      -- since 2024): the same plugin and commands, kept working on new Neovim.
+      "dlyongemallo/diffview.nvim",
+      cmd = { "DiffviewOpen", "DiffviewToggle", "DiffviewClose", "DiffviewFileHistory" },
+      opts = {
+        hooks = {
+          -- Diff windows do not wrap long lines. The two sides are aligned line
+          -- by line (filler lines stand in for missing ones), so a line wrapped
+          -- onto more screen rows on one side than the other shifts everything
+          -- below it. Long lines scroll sideways instead, both sides together.
+          -- The hook runs with the diff window current, so setlocal touches
+          -- only that window.
+          diff_buf_win_enter = function() vim.opt_local.wrap = false end,
         },
-      }
-    end,
-    -- fzf_cmd (section 9): runs :FzfLua only once the fzf program is here.
-    keys = lazy_keys({
-      { "file.find", fzf_cmd("files") },
-      { "file.recent", fzf_cmd("oldfiles") },
-      { "buffer.list", fzf_cmd("buffers") },
-      { "search.grep", fzf_cmd("live_grep") },
-      -- One key, two modes: the word under the cursor, or in Visual mode the
-      -- selected text (mode() still says Visual while the key runs).
-      { "search.word", function()
-        with_fzf(function()
-          local visual = vim.fn.mode():find("^[vV\22]") ~= nil
-          require("fzf-lua")[visual and "grep_visual" or "grep_cword"]()
-        end)
-      end },
-      { "search.in_buffer", fzf_cmd("blines") },
-      { "search.open_files", fzf_cmd("lines") },
-      { "search.diagnostics", fzf_cmd("diagnostics_workspace") },
-      -- The same words as the comment parser marks, bar the ones code
-      -- often uses for other things (ERROR, TEST, INFO, FIX…).
-      { "search.todo", function()
-        with_fzf(function()
-          require("fzf-lua").grep({ regex = [[\b(TODO|FIXME|XXX|HACK|BUG|NOTE|WIP)\b]], prompt = "TODO> " })
-        end)
-      end },
-      { "search.resume", fzf_cmd("resume") },
-      { "config.help", fzf_cmd("helptags") },
-      { "config.keymaps", fzf_cmd("keymaps") },
-      { "config.commands", fzf_cmd("commands") },
-      { "config.pickers", fzf_cmd("builtin") },
-    }),
-  },
-  {
-    "nvim-neo-tree/neo-tree.nvim", branch = "v3.x", cmd = "Neotree",
-    dependencies = { "nvim-lua/plenary.nvim", "nvim-tree/nvim-web-devicons", "MunifTanjim/nui.nvim" },
-    opts = {
-      close_if_last_window = true,
-      -- The NERDTreeQuitOnOpen habit: the tree steps aside once a file is chosen.
-      event_handlers = { {
-        event = "file_opened",
-        handler = function() require("neo-tree.command").execute({ action = "close" }) end,
-      } },
-      filesystem = { follow_current_file = { enabled = true }, use_libuv_file_watcher = true },
-      window = { width = 34 },
-    },
-    keys = lazy_keys({ { "file.tree", "<cmd>Neotree toggle<CR>" } }),
-  },
-  {
-    "stevearc/oil.nvim", lazy = false,   -- lazy=false so `nvim some/dir` opens Oil
-    opts = {},
-    keys = lazy_keys({ { "file.oil", "<cmd>Oil<CR>" } }),
-  },
-  {
-    "hedyhli/outline.nvim", cmd = "Outline", opts = {},
-    keys = lazy_keys({ { "code.outline", "<cmd>Outline<CR>" } }),
-  },
-
-  -- Language intelligence ---------------------------------------------------
-  { "neovim/nvim-lspconfig", lazy = false },   -- provides lsp/*.lua definitions only
-  {
-    "mason-org/mason.nvim", lazy = false,
-    opts = {
-      PATH = "append",   -- a tool you installed yourself always takes precedence
-      ui = { border = "rounded" },
-      github = { download_url_template = SETTINGS.github .. "/%s/releases/download/%s/%s" },
-    },
-  },
-  { "nvim-treesitter/nvim-treesitter", branch = "main", lazy = false, build = ":TSUpdate" },
-  {
-    "saghen/blink.cmp", version = "1.*", lazy = false,   -- loaded early: it registers LSP capabilities
-    dependencies = { "rafamadriz/friendly-snippets", { "L3MON4D3/LuaSnip", version = "v2.*" } },
-    config = function()
-      local ls = require("luasnip")
-      if SETTINGS.snippet_tab then
-        -- <Tab> jumps while a snippet is active (below), so a snippet must
-        -- end once the cursor leaves it: otherwise <Tab> elsewhere would pull
-        -- the cursor back into its fields. Deleted snippets are dropped too.
-        ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
-        -- Leaving Insert (or Select) mode for Normal mode ends it as well, even
-        -- with the cursor still inside it. LuaSnip passes through Normal mode
-        -- for a moment when it selects a field, within the same keys; so the
-        -- check waits until those keys are done and ends the snippet only if
-        -- Normal mode is where they left the editor.
-        vim.api.nvim_create_autocmd("ModeChanged", {
-          pattern = "[is]:n",
-          callback = function()
-            vim.schedule(function()
-              if vim.api.nvim_get_mode().mode == "n" and (ls.jumpable(1) or ls.jumpable(-1)) then
-                ls.unlink_current()
+      },
+      keys = Keys.lazy_keys({
+        -- What is not committed yet: on top of the last commit, what an agent
+        -- (or you) has changed since.
+        {
+          -- diffview's own toggle: one review per repository. A review this key
+          -- (or <leader>gD) opened carries the tab it was opened from in the
+          -- tab variable t:longhand_origin, which goes away with the tab;
+          -- closing it from inside returns there instead of to whatever tab
+          -- Neovim picks. Without that tab, Neovim's choice stands.
+          "git.review",
+          function()
+            local from = vim.api.nvim_get_current_tabpage()
+            local origin = vim.t.longhand_origin
+            if not run_quiet("DiffviewToggle") then return end
+            local now = vim.api.nvim_get_current_tabpage()
+            if vim.api.nvim_tabpage_is_valid(from) then
+              if now ~= from then vim.api.nvim_tabpage_set_var(now, "longhand_origin", from) end
+            elseif origin and vim.api.nvim_tabpage_is_valid(origin) then
+              vim.api.nvim_set_current_tabpage(origin)
+            end
+          end,
+        },
+        {
+          -- A whole branch against its base, e.g. an agent's branch or a pull
+          -- request: A...B is everything B has since it left A.
+          "git.review_branch",
+          function()
+            -- Its review still open: as the history keys, pressed in the tab it
+            -- was opened from or inside it, it closes; pressed in any other
+            -- tab, it closes and asks for a review of the file there. Closed
+            -- some other way (<leader>gd, :DiffviewClose), the tab is gone and
+            -- the range is asked again.
+            local from = vim.api.nvim_get_current_tabpage()
+            if review.tab and vim.api.nvim_tabpage_is_valid(review.tab) then
+              local same = from == review.tab or from == review.origin
+              close_view(review.tab, "DiffviewClose", from, review.origin)
+              review.tab, review.origin = nil, nil
+              if same then return end
+            end
+            -- The repository diffview will open: git is asked there.
+            local root, tried = repo_root()
+            if not root then
+              return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
+            end
+            local base = "main"
+            local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true, cwd = root }):wait()
+            if r.code == 0 and vim.trim(r.stdout) ~= "" then
+              base = vim.trim(r.stdout)
+            elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }, { cwd = root }):wait().code == 0
+              and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }, { cwd = root }):wait().code ~= 0 then
+              base = "master"
+            end
+            vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
+              -- The answered prompt stays on the command line until something
+              -- else is shown, and opening the review shows nothing: clear it
+              -- once here. Messages that follow still appear.
+              vim.api.nvim_echo({}, false, {})
+              range = vim.trim(range or "")
+              if range == "" then return end
+              -- Diffview reports a range git does not know in several lines
+              -- (a Press ENTER prompt), then raises; ask git first and say it
+              -- in one line. Options such as --cached are left to diffview.
+              local rev = range:match("^%S+")
+              if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }, { cwd = root }):wait().code ~= 0 then
+                return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
+              end
+              local before = vim.api.nvim_get_current_tabpage()
+              if run_quiet("DiffviewOpen " .. range) then
+                local now = vim.api.nvim_get_current_tabpage()
+                if now ~= before then
+                  review.tab, review.origin = now, before
+                  vim.api.nvim_tabpage_set_var(now, "longhand_origin", before)   -- for <leader>gd
+                end
               end
             end)
           end,
-        })
-      end
-      require("luasnip.loaders.from_vscode").lazy_load()
-      add_snippets(ls)
-
-      require("blink.cmp").setup({
-        snippets = { preset = "luasnip" },
-        -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
-        -- accepts only an item selected that way. Nothing is preselected, so
-        -- <CR> with no selection is a plain newline: a word is never inserted
-        -- unseen. In a snippet (a function's arguments, say), <Tab>/<S-Tab>
-        -- move between its fields even while the menu is open, and the arrows
-        -- pick from the menu; with snippet_tab = false the menu comes first.
-        keymap = blink_keys({
-          ["complete.accept"]    = { "accept", "fallback" },
-          ["complete.next"]      = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
-                                     or { "select_next", "snippet_forward", "fallback" },
-          ["complete.prev"]      = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
-                                     or { "select_prev", "snippet_backward", "fallback" },
-          ["complete.down"]      = { "select_next", "fallback" },
-          ["complete.up"]        = { "select_prev", "fallback" },
-          ["complete.show"]      = { "show", "show_documentation", "hide_documentation" },
-          ["complete.cancel"]    = { "cancel", "fallback" },
-          ["complete.doc_up"]    = { "scroll_documentation_up", "fallback" },
-          ["complete.doc_down"]  = { "scroll_documentation_down", "fallback" },
-          ["complete.signature"] = { "show_signature", "hide_signature", "fallback" },
-        }),
-        completion = {
-          list = { selection = { preselect = false, auto_insert = false } },
-          documentation = { auto_show = true, auto_show_delay_ms = 300 },
         },
-        -- The command line (: / ?) has blink's own settings, which preselect
-        -- the first item. With the menu already open (typing on after a
-        -- <Tab>), that item is only highlighted, not inserted, and <Tab>
-        -- moves past it to the second. Nothing preselected, as above: <Tab>
-        -- starts at the first. <Esc> / <C-c> leave the command line, <C-e>
-        -- closes the menu and keeps what was typed.
-        cmdline = { completion = { list = { selection = { preselect = false } } } },
-        signature = { enabled = true },
-        sources = { default = { "lsp", "path", "snippets", "buffer" } },
-        fuzzy = { implementation = "prefer_rust_with_warning" },
-      })
-    end,
-  },
-  {
-    "stevearc/conform.nvim", event = "BufWritePre", cmd = "ConformInfo",
-    opts = function()
-      local by_ft = {}
-      for _, L in pairs(LANGS) do
-        for ft, list in pairs(L.format) do
-          local entry = { unpack(list) }
-          if list.stop then entry.stop_after_first = true end
-          by_ft[ft] = entry
-        end
-      end
-      -- The default, unless the switch was already set: conform loads on the
-      -- first write, which must not undo an earlier <leader>tf or a setting
-      -- from elsewhere.
-      if vim.g.format_on_save == nil then vim.g.format_on_save = SETTINGS.format_on_save end
-
-      -- Format on save only in a style the project has adopted. A formatter
-      -- with no config rewrites the whole file in its own default style (tabs,
-      -- line breaks), so one saved edit in a project that never used it turns
-      -- into a diff of every line. On save, a formatter therefore runs only
-      -- when its own config file is found from the file's folder upward:
-      --   true      always: the language has one style (gofmt, rustfmt)
-      --   { … }     names: config file names; probe: name -> check of a
-      --             shared file (pyproject.toml, package.json) for the tool's
-      --             section; paths: files at a fixed place in a project folder
-      --   absent    never on save (shfmt: .editorconfig alone proves nothing)
-      -- Language servers format on save only where `lsp` says so (Java with
-      -- Eclipse formatter settings). <leader>cf formats by hand without limits.
-      local function has_key(json_key)
-        return function(path)
-          local ok, data = pcall(vim.json.decode, LC.read_file(path) or "")
-          return ok and type(data) == "table" and data[json_key] ~= nil
-        end
-      end
-      local function has_section(section)
-        return function(path) return (LC.read_file(path) or ""):find(section, 1, true) ~= nil end
-      end
-      local RUFF = { names = { "ruff.toml", ".ruff.toml" }, probe = { ["pyproject.toml"] = has_section("[tool.ruff") } }
-      local ON_SAVE = {
-        gofmt = true, goimports = true, rustfmt = true,
-        stylua = { names = { ".stylua.toml", "stylua.toml" } },
-        clang_format = { names = { ".clang-format", "_clang-format" } },
-        prettier = {
-          names = { ".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.json5",
-            ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.cts",
-            ".prettierrc.mts", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs",
-            "prettier.config.mjs", "prettier.config.ts", "prettier.config.cts", "prettier.config.mts" },
-          probe = { ["package.json"] = has_key("prettier") },
-        },
-        ruff_fix = RUFF, ruff_format = RUFF,
-        taplo = { names = { "taplo.toml", ".taplo.toml" } },
-        php_cs_fixer = { names = { ".php-cs-fixer.php", ".php-cs-fixer.dist.php" } },
-        sql_formatter = { names = { ".sql-formatter.json" } },
-        lsp = { java = { paths = { ".settings/org.eclipse.jdt.core.prefs" } } },
-      }
-      -- Does the folder `dir`, or one above it, hold a file that `rule` accepts?
-      local function adopted(rule, dir)
-        if rule == true then return true end
-        if type(rule) ~= "table" or not dir then return false end
-        if rule.paths then
-          -- vim.fs.parents(dir) yields the folders above dir, nearest first.
-          for _, d in ipairs(vim.list_extend({ dir }, vim.iter(vim.fs.parents(dir)):totable())) do
-            for _, rel in ipairs(rule.paths) do
-              if LC.lexists(joinpath(d, rel)) then return true end
-            end
-          end
-        end
-        if not (rule.names or rule.probe) then return false end
-        -- vim.fs.find with a function tests every file of each folder upward;
-        -- limit = 1 stops at the first match.
-        return #vim.fs.find(function(name, path)
-          if vim.tbl_contains(rule.names or {}, name) then return true end
-          local probe = rule.probe and rule.probe[name]
-          return probe ~= nil and probe(joinpath(path, name))
-        end, { upward = true, path = dir, type = "file", limit = 1 }) > 0
-      end
-
-      return {
-        formatters_by_ft = by_ft,
-        default_format_opts = { lsp_format = "fallback" },
-        -- Called before each write; returning nil skips formatting.
-        format_on_save = function(buf)
-          if not vim.g.format_on_save then return end
-          local file = vim.api.nvim_buf_get_name(buf)
-          local dir = file ~= "" and vim.fs.dirname(file) or nil
-          local ft = vim.bo[buf].filetype
-          local entry = by_ft[ft] or {}
-          local names = {}
-          for _, name in ipairs(entry) do   -- ipairs: the list, not its stop_after_first key
-            if adopted(ON_SAVE[name], dir) then names[#names + 1] = name end
-          end
-          local lsp = adopted(ON_SAVE.lsp[ft], dir)
-          if #names == 0 and not lsp then return end
-          -- `formatters` replaces the filetype's list for this run;
-          -- stop_after_first keeps "first available wins" (goimports/gofmt).
-          return { timeout_ms = 2000, formatters = names, stop_after_first = entry.stop_after_first,
-            lsp_format = lsp and "fallback" or "never" }
-        end,
-      }
-    end,
-    keys = lazy_keys({
-      { "code.format", function() require("conform").format({ timeout_ms = 2000 }) end },
-      { "toggle.format_on_save", function()
-        vim.g.format_on_save = not vim.g.format_on_save
-        notify("Format on save: " .. (vim.g.format_on_save and "ON" or "OFF"))
-      end },
-    }),
-  },
-  {
-    "danymat/neogen", cmd = "Neogen",
-    opts = function() return { snippet_engine = "luasnip", languages = neogen_languages() } end,
-    keys = lazy_keys({
-      { "edit.doc_comment", function() require("neogen").generate() end },
-      { "edit.file_header", file_header },
-    }),
-  },
-  { "windwp/nvim-autopairs", event = "InsertEnter", opts = { check_ts = false, disable_filetype = { "fzf", "vim" } } },
-  { "kylechui/nvim-surround", event = "VeryLazy", opts = {} },
-
-  -- Terminal, git, sessions ---------------------------------------------------
-  {
-    "akinsho/toggleterm.nvim", version = "*", event = "VeryLazy",
-    -- open_mapping takes a key or a list of keys; none at all is false.
-    opts = { open_mapping = #keys_of("terminal.toggle") > 0 and keys_of("terminal.toggle") or false,
-      direction = "float", start_in_insert = true, shade_terminals = true },
-  },
-  { "tpope/vim-fugitive", cmd = { "Git", "G", "Gdiffsplit", "Gvdiffsplit", "Gread", "Gwrite", "Gblame" } },
-  {
-    -- The commit graph with its branch lines, newest first: <CR> opens the
-    -- commit under the cursor, a shows every branch, g? lists the keys.
-    "rbong/vim-flog",
-    cmd = { "Flog", "Flogsplit", "Floggit" },
-    dependencies = { "tpope/vim-fugitive" },
-    keys = lazy_keys({ { "git.graph", function() history_toggle("graph") end } }),
-  },
-  {
-    -- Every changed file in one tab: the list on the left, a side-by-side diff
-    -- on the right, editable; - stages a file, R refreshes the list, g? lists
-    -- the keys. The maintained fork of sindrets/diffview.nvim (unmaintained
-    -- since 2024): the same plugin and commands, kept working on new Neovim.
-    "dlyongemallo/diffview.nvim",
-    cmd = { "DiffviewOpen", "DiffviewToggle", "DiffviewClose", "DiffviewFileHistory" },
-    opts = {
-      hooks = {
-        -- Diff windows do not wrap long lines. The two sides are aligned line
-        -- by line (filler lines stand in for missing ones), so a line wrapped
-        -- onto more screen rows on one side than the other shifts everything
-        -- below it. Long lines scroll sideways instead, both sides together.
-        -- The hook runs with the diff window current, so setlocal touches
-        -- only that window.
-        diff_buf_win_enter = function() vim.opt_local.wrap = false end,
-      },
+        -- The commit history: commits listed at the bottom, newest first; the
+        -- one under the cursor shows its changed files and their diffs above.
+        -- :DiffviewFileHistory opens a new tab each time and has no toggle, so
+        -- the tab it opened is kept here: the same key again closes it, the
+        -- other key replaces it.
+        { "git.history", function() history_toggle("repo") end },
+        { "git.file_history", function() history_toggle("file") end },
+      }),
     },
-    keys = lazy_keys({
-      -- What is not committed yet: on top of the last commit, what an agent
-      -- (or you) has changed since.
-      {
-        -- diffview's own toggle: one review per repository. A review this key
-        -- (or <leader>gD) opened carries the tab it was opened from in the
-        -- tab variable t:longhand_origin, which goes away with the tab;
-        -- closing it from inside returns there instead of to whatever tab
-        -- Neovim picks. Without that tab, Neovim's choice stands.
-        "git.review",
-        function()
-          local from = vim.api.nvim_get_current_tabpage()
-          local origin = vim.t.longhand_origin
-          if not run_quiet("DiffviewToggle") then return end
-          local now = vim.api.nvim_get_current_tabpage()
-          if vim.api.nvim_tabpage_is_valid(from) then
-            if now ~= from then vim.api.nvim_tabpage_set_var(now, "longhand_origin", from) end
-          elseif origin and vim.api.nvim_tabpage_is_valid(origin) then
-            vim.api.nvim_set_current_tabpage(origin)
+    {
+      -- The sign column marks lines changed since the last commit (more exactly,
+      -- against git's index): green ┃ added, blue ┃ changed, _ deleted below.
+      -- <leader>hB compares with the remote branch instead, i.e. since the last
+      -- push (or fetch).
+      "lewis6991/gitsigns.nvim", event = { "BufReadPre", "BufNewFile" },
+      opts = function()
+        local upstream = false   -- comparing with @{upstream} (all buffers)
+        local function toggle_base()
+          local gs = require("gitsigns")
+          if upstream then
+            gs.reset_base(true)   -- true: every buffer, and those opened later
+            upstream = false
+            return notify("Git changes: since the last commit")
           end
-        end,
-      },
-      {
-        -- A whole branch against its base, e.g. an agent's branch or a pull
-        -- request: A...B is everything B has since it left A.
-        "git.review_branch",
-        function()
-          -- Its review still open: as the history keys, pressed in the tab it
-          -- was opened from or inside it, it closes; pressed in any other
-          -- tab, it closes and asks for a review of the file there. Closed
-          -- some other way (<leader>gd, :DiffviewClose), the tab is gone and
-          -- the range is asked again.
-          local from = vim.api.nvim_get_current_tabpage()
-          if review.tab and vim.api.nvim_tabpage_is_valid(review.tab) then
-            local same = from == review.tab or from == review.origin
-            close_view(review.tab, "DiffviewClose", from, review.origin)
-            review.tab, review.origin = nil, nil
-            if same then return end
+          -- A branch never pushed has no upstream; change_base would raise.
+          local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
+          local r = vim.system({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "@{upstream}" }, { text = true }):wait()
+          if r.code ~= 0 then
+            return notify("This branch has no remote branch yet (git push -u sets one).", vim.log.levels.WARN)
           end
-          -- The repository diffview will open: git is asked there.
-          local root, tried = repo_root()
-          if not root then
-            return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
-          end
-          local base = "main"
-          local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true, cwd = root }):wait()
-          if r.code == 0 and vim.trim(r.stdout) ~= "" then
-            base = vim.trim(r.stdout)
-          elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }, { cwd = root }):wait().code == 0
-            and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }, { cwd = root }):wait().code ~= 0 then
-            base = "master"
-          end
-          vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
-            -- The answered prompt stays on the command line until something
-            -- else is shown, and opening the review shows nothing: clear it
-            -- once here. Messages that follow still appear.
-            vim.api.nvim_echo({}, false, {})
-            range = vim.trim(range or "")
-            if range == "" then return end
-            -- Diffview reports a range git does not know in several lines
-            -- (a Press ENTER prompt), then raises; ask git first and say it
-            -- in one line. Options such as --cached are left to diffview.
-            local rev = range:match("^%S+")
-            if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }, { cwd = root }):wait().code ~= 0 then
-              return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
-            end
-            local before = vim.api.nvim_get_current_tabpage()
-            if run_quiet("DiffviewOpen " .. range) then
-              local now = vim.api.nvim_get_current_tabpage()
-              if now ~= before then
-                review.tab, review.origin = now, before
-                vim.api.nvim_tabpage_set_var(now, "longhand_origin", before)   -- for <leader>gd
+          gs.change_base("@{upstream}", true)
+          upstream = true
+          notify("Git changes: since the last push (" .. vim.trim(r.stdout) .. ")")
+        end
+        return {
+          -- Runs for each buffer gitsigns manages (a file tracked by git), so
+          -- these keys exist only there.
+          on_attach = function(buf)
+            local gs = require("gitsigns")
+            local o = { buffer = buf }
+            -- ]c / [c as kickstart has them: in a diff window Neovim's own
+            -- "next / previous difference", elsewhere the next git change.
+            local function change(dir, key)
+              return function()
+                if vim.wo.diff then return vim.cmd.normal({ key, bang = true }) end
+                gs.nav_hunk(dir)
               end
             end
+            Keys.bind("git.next_change", change("next", "]c"), o)
+            Keys.bind("git.prev_change", change("prev", "[c"), o)
+            Keys.bind("git.preview", gs.preview_hunk, o)
+            Keys.bind("git.discard_change", gs.reset_hunk, o)
+            Keys.bind("git.blame", function() gs.blame_line({ full = true }) end, o)
+            Keys.bind("git.base", toggle_base, o)
+          end,
+        }
+      end,
+    },
+    {
+      "folke/persistence.nvim", event = "BufReadPre", opts = {},
+      keys = Keys.lazy_keys({
+        { "session.restore", function() require("persistence").load() end },
+        { "session.last", function() require("persistence").load({ last = true }) end },
+      }),
+    },
+
+    -- Debugging (adapters are fetched on the first <F5>) -------------------------
+    {
+      "rcarriga/nvim-dap-ui", enabled = SETTINGS.debug,
+      dependencies = { "mfussenegger/nvim-dap", "nvim-neotest/nvim-nio" },
+      config = function()
+        local dap, dapui = require("dap"), require("dapui")
+        dapui.setup()
+        -- Close the panes, then run dap_end (section 11). A stop (<S-F5>) closes
+        -- the session as soon as the adapter answers, so terminated/exited may
+        -- never come: the last session ending (on_session with no new one) does
+        -- the same. That can be told from the adapter's exit callback, a fast
+        -- event where windows cannot be touched, so both wait for the next tick.
+        local function finish(session)
+          vim.schedule(function()
+            dapui.close()
+            Run.dap_end(session)
           end)
-        end,
-      },
-      -- The commit history: commits listed at the bottom, newest first; the
-      -- one under the cursor shows its changed files and their diffs above.
-      -- :DiffviewFileHistory opens a new tab each time and has no toggle, so
-      -- the tab it opened is kept here: the same key again closes it, the
-      -- other key replaces it.
-      { "git.history", function() history_toggle("repo") end },
-      { "git.file_history", function() history_toggle("file") end },
-    }),
-  },
-  {
-    -- The sign column marks lines changed since the last commit (more exactly,
-    -- against git's index): green ┃ added, blue ┃ changed, _ deleted below.
-    -- <leader>hB compares with the remote branch instead, i.e. since the last
-    -- push (or fetch).
-    "lewis6991/gitsigns.nvim", event = { "BufReadPre", "BufNewFile" },
-    opts = function()
-      local upstream = false   -- comparing with @{upstream} (all buffers)
-      local function toggle_base()
-        local gs = require("gitsigns")
-        if upstream then
-          gs.reset_base(true)   -- true: every buffer, and those opened later
-          upstream = false
-          return notify("Git changes: since the last commit")
         end
-        -- A branch never pushed has no upstream; change_base would raise.
-        local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
-        local r = vim.system({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "@{upstream}" }, { text = true }):wait()
-        if r.code ~= 0 then
-          return notify("This branch has no remote branch yet (git push -u sets one).", vim.log.levels.WARN)
+        dap.listeners.after.event_initialized.longhand = function() dapui.open() end
+        dap.listeners.before.event_terminated.longhand = finish
+        dap.listeners.before.event_exited.longhand = finish
+        dap.listeners.on_session.longhand = function(old, new)
+          if old and not new then finish(old) end
         end
-        gs.change_base("@{upstream}", true)
-        upstream = true
-        notify("Git changes: since the last push (" .. vim.trim(r.stdout) .. ")")
-      end
-      return {
-        -- Runs for each buffer gitsigns manages (a file tracked by git), so
-        -- these keys exist only there.
-        on_attach = function(buf)
-          local gs = require("gitsigns")
-          local o = { buffer = buf }
-          -- ]c / [c as kickstart has them: in a diff window Neovim's own
-          -- "next / previous difference", elsewhere the next git change.
-          local function change(dir, key)
-            return function()
-              if vim.wo.diff then return vim.cmd.normal({ key, bang = true }) end
-              gs.nav_hunk(dir)
-            end
-          end
-          bind("git.next_change", change("next", "]c"), o)
-          bind("git.prev_change", change("prev", "[c"), o)
-          bind("git.preview", gs.preview_hunk, o)
-          bind("git.discard_change", gs.reset_hunk, o)
-          bind("git.blame", function() gs.blame_line({ full = true }) end, o)
-          bind("git.base", toggle_base, o)
-        end,
-      }
-    end,
-  },
-  {
-    "folke/persistence.nvim", event = "BufReadPre", opts = {},
-    keys = lazy_keys({
-      { "session.restore", function() require("persistence").load() end },
-      { "session.last", function() require("persistence").load({ last = true }) end },
-    }),
-  },
+      end,
+      keys = Keys.lazy_keys({
+        { "debug.continue", Run.dap_continue },
+        { "debug.stop", function() require("dap").terminate() end },
+        { "debug.breakpoint", function() require("dap").toggle_breakpoint() end },
+        { "debug.step_over", function() require("dap").step_over() end },
+        { "debug.step_into", function() require("dap").step_into() end },
+        { "debug.step_out", function() require("dap").step_out() end },
+        {
+          "debug.condition",
+          function()
+            local cond = vim.fn.input("Breakpoint condition: ")
+            vim.api.nvim_echo({}, false, {})   -- clear the answered prompt, as for <leader>gD
+            require("dap").set_breakpoint(cond)
+          end,
+        },
+        { "debug.repl", function() require("dap").repl.toggle() end },
+        { "debug.ui", function() require("dapui").toggle() end },
+      }),
+    },
 
-  -- Debugging (adapters are fetched on the first <F5>) -------------------------
-  {
-    "rcarriga/nvim-dap-ui", enabled = SETTINGS.debug,
-    dependencies = { "mfussenegger/nvim-dap", "nvim-neotest/nvim-nio" },
-    config = function()
-      local dap, dapui = require("dap"), require("dapui")
-      dapui.setup()
-      -- Close the panes, then run dap_end (section 11). A stop (<S-F5>) closes
-      -- the session as soon as the adapter answers, so terminated/exited may
-      -- never come: the last session ending (on_session with no new one) does
-      -- the same. That can be told from the adapter's exit callback, a fast
-      -- event where windows cannot be touched, so both wait for the next tick.
-      local function finish(session)
-        vim.schedule(function()
-          dapui.close()
-          dap_end(session)
-        end)
-      end
-      dap.listeners.after.event_initialized.longhand = function() dapui.open() end
-      dap.listeners.before.event_terminated.longhand = finish
-      dap.listeners.before.event_exited.longhand = finish
-      dap.listeners.on_session.longhand = function(old, new)
-        if old and not new then finish(old) end
-      end
-    end,
-    keys = lazy_keys({
-      { "debug.continue", dap_continue },
-      { "debug.stop", function() require("dap").terminate() end },
-      { "debug.breakpoint", function() require("dap").toggle_breakpoint() end },
-      { "debug.step_over", function() require("dap").step_over() end },
-      { "debug.step_into", function() require("dap").step_into() end },
-      { "debug.step_out", function() require("dap").step_out() end },
-      {
-        "debug.condition",
-        function()
-          local cond = vim.fn.input("Breakpoint condition: ")
-          vim.api.nvim_echo({}, false, {})   -- clear the answered prompt, as for <leader>gD
-          require("dap").set_breakpoint(cond)
-        end,
-      },
-      { "debug.repl", function() require("dap").repl.toggle() end },
-      { "debug.ui", function() require("dapui").toggle() end },
-    }),
-  },
+    -- Your plugins -------------------------------------------------------------
+    -- :Longhand add owner/repo writes new specs between the two markers below (keep
+    -- them); you may write here by hand as well. A new plugin is installed at its
+    -- newest commit and enters the LOCK with the next :Longhand pin.
+    -- @@PLUGINS BEGIN
+    -- @@PLUGINS END
+  }
 
-  -- Your plugins -------------------------------------------------------------
-  -- :Longhand add owner/repo writes new specs between the two markers below (keep
-  -- them); you may write here by hand as well. A new plugin is installed at its
-  -- newest commit and enters the LOCK with the next :Longhand pin.
-  -- @@PLUGINS BEGIN
-  -- @@PLUGINS END
-}
+  -- lazy.nvim reads plugin versions from a lockfile; ours is written from the
+  -- LOCK table (installer, :Longhand switch), and lazy keeps it current afterwards.
+  if not uv.fs_stat(FILE.lockfile) then LC.json_write(FILE.lockfile, LOCK.plugins) end
 
--- lazy.nvim reads plugin versions from a lockfile; ours is written from the
--- LOCK table (installer, :Longhand switch), and lazy keeps it current afterwards.
-if not uv.fs_stat(FILE.lockfile) then LC.json_write(FILE.lockfile, LOCK.plugins) end
+  -- Hand every spec to lazy.nvim: it installs what is missing (at the
+  -- lockfile's commits) and loads each plugin at the moment its spec names.
+  require("lazy").setup(plugins, {
+    lockfile = FILE.lockfile,
+    ui = { border = "rounded" },
+    git = { url_format = SETTINGS.github .. "/%s.git", timeout = 300 },
+    rocks = { enabled = false },   -- no luarocks needed; also silences :checkhealth
+    change_detection = { notify = false },
+    install = { colorscheme = { "NeoSolarized", "habamax" } },
+    performance = { rtp = { disabled_plugins = { "gzip", "tarPlugin", "tohtml", "tutor", "zipPlugin" } } },
+  })
 
--- Hand every spec to lazy.nvim: it installs what is missing (at the
--- lockfile's commits) and loads each plugin at the moment its spec names.
-require("lazy").setup(plugins, {
-  lockfile = FILE.lockfile,
-  ui = { border = "rounded" },
-  git = { url_format = SETTINGS.github .. "/%s.git", timeout = 300 },
-  rocks = { enabled = false },   -- no luarocks needed; also silences :checkhealth
-  change_detection = { notify = false },
-  install = { colorscheme = { "NeoSolarized", "habamax" } },
-  performance = { rtp = { disabled_plugins = { "gzip", "tarPlugin", "tohtml", "tutor", "zipPlugin" } } },
-})
+  -- nvim-treesitter puts its parser directory on 'runtimepath' when set up;
+  -- do it now so parsers installed in earlier sessions are found at once.
+  pcall(function() require("nvim-treesitter").setup({}) end)
 
--- nvim-treesitter puts its parser directory on 'runtimepath' when set up;
--- do it now so parsers installed in earlier sessions are found at once.
-pcall(function() require("nvim-treesitter").setup({}) end)
-
--- Undo tree: Neovim 0.12 ships one; no plugin required.
-bind("edit.undo_tree", function()
-  vim.cmd.packadd("nvim.undotree")
-  require("undotree").open()
-end)
+  -- Undo tree: Neovim 0.12 ships one; no plugin required.
+  Keys.bind("edit.undo_tree", function()
+    vim.cmd.packadd("nvim.undotree")
+    require("undotree").open()
+  end)
+  return { pin_lazy_self = pin_lazy_self }
+end
+local Plugins = require("longhand.plugins")
 
 -- ============================================================================
 -- 13. Dashboard — a hexagram drawn in plain ASCII, so it survives any terminal
 -- ============================================================================
--- Two interlocking triangles, generated rather than pasted: the upward one in
--- one colour, the downward one in another, the title in the hexagon between.
--- title1 and title2 go on the two widest rows of the hexagon; version, if
--- given, on the row below them.
-local function hexagram(n, title1, title2, version)
-  -- n: rows per triangle (a multiple of 3 keeps the star symmetric)
-  local k = n / 3                       -- the downward triangle starts k rows lower
-  local c0 = n + 1                      -- apex column of the upward triangle
-  local rows, width = n + k, 2 * n + 2
-  local grid = {}
-  for r = 0, rows - 1 do
-    grid[r] = {}
-    for c = 0, width - 1 do grid[r][c] = { " ", nil } end
-  end
-  local function put(r, c, ch, hl)
-    if grid[r] and grid[r][c] and grid[r][c][1] == " " then grid[r][c] = { ch, hl } end
-  end
-  for r = 0, n - 1 do                    -- upward triangle
-    put(r, c0 - r, "/", "LonghandUp")
-    put(r, c0 + 1 + r, "\\", "LonghandUp")
-  end
-  for r = k, k + n - 1 do                -- downward triangle
-    put(r, (c0 - n + 1) + (r - k), "\\", "LonghandDown")
-    put(r, (c0 + n) - (r - k), "/", "LonghandDown")
-  end
-  for c = c0 - n + 2, c0 + n - 1 do put(n - 1, c, "_", "LonghandUp") end   -- upward base
-  for c = c0 - n + 1, c0 + n do put(k - 1, c, "_", "LonghandDown") end     -- downward top
-  local mid = math.floor((n - 1 + k) / 2)   -- the widest rows of the hexagon
-  -- The texts are written into cells of the finished grid, never spliced into
-  -- a line, so the star keeps its shape whatever their length. A text is
-  -- drawn only where it and one blank on each side fit between the lines;
-  -- one that would not fit (a very long version) is left out.
-  local texts = { { title1, "LonghandTitle" }, { title2, "LonghandTitle" }, { version, "LonghandVersion" } }
-  for i, t in ipairs(texts) do
-    local text, hl, r = t[1], t[2], mid + i - 1
-    if text then
-      local start = c0 - math.floor((#text - 1) / 2)
-      local fits = true
-      for c = start - 1, start + #text do
-        if not (grid[r][c] and grid[r][c][1] == " ") then fits = false end
-      end
-      if fits then
-        for j = 1, #text do grid[r][start + j - 1] = { text:sub(j, j), hl } end
-      end
+package.preload["longhand.dashboard"] = function()
+  -- Two interlocking triangles, generated rather than pasted: the upward one in
+  -- one colour, the downward one in another, the title in the hexagon between.
+  -- title1 and title2 go on the two widest rows of the hexagon; version, if
+  -- given, on the row below them.
+  local function hexagram(n, title1, title2, version)
+    -- n: rows per triangle (a multiple of 3 keeps the star symmetric)
+    local k = n / 3                       -- the downward triangle starts k rows lower
+    local c0 = n + 1                      -- apex column of the upward triangle
+    local rows, width = n + k, 2 * n + 2
+    local grid = {}
+    for r = 0, rows - 1 do
+      grid[r] = {}
+      for c = 0, width - 1 do grid[r][c] = { " ", nil } end
     end
-  end
-  local lines, hls = {}, {}
-  for r = 0, rows - 1 do
-    local chars = {}
-    for c = 0, width - 1 do
-      chars[#chars + 1] = grid[r][c][1]
-      if grid[r][c][2] then table.insert(hls, { r, c, grid[r][c][2] }) end
+    local function put(r, c, ch, hl)
+      if grid[r] and grid[r][c] and grid[r][c][1] == " " then grid[r][c] = { ch, hl } end
     end
-    lines[#lines + 1] = (table.concat(chars):gsub("%s+$", ""))
-  end
-  return lines, hls, width
-end
-
--- { key, label, command }: the key and the label come from the start.*
--- actions of KEYS (section 1a); an action without a key is left out.
-local DASH_ITEMS = {}
-for _, item in ipairs({
-  { "start.files", "FzfLua files" }, { "start.recent", "FzfLua oldfiles" },
-  { "start.grep", "FzfLua live_grep" }, { "start.session", "lua require('persistence').load()" },
-  { "start.explorer", "Neotree toggle" }, { "start.config", "edit $MYVIMRC" },
-  { "start.doctor", "Longhand doctor" }, { "start.plugins", "Lazy" }, { "start.quit", "qa" },
-}) do
-  local key = keys_of(item[1])[1]
-  if key then DASH_ITEMS[#DASH_ITEMS + 1] = { key, ACTION[item[1]][4], item[2] } end
-end
-
--- A namespace groups highlights (extmarks) so they can be cleared together.
-local dash = { buf = nil, ns = vim.api.nvim_create_namespace("longhand_dashboard") }
-
-local function dash_highlights()
-  -- default = true: only if the colour scheme has not defined the group itself.
-  vim.api.nvim_set_hl(0, "LonghandUp", { link = "Function", default = true })
-  vim.api.nvim_set_hl(0, "LonghandDown", { link = "Statement", default = true })
-  vim.api.nvim_set_hl(0, "LonghandTitle", { link = "Title", default = true })
-  -- The release under the title: cyan in Solarized (Constant), the one accent
-  -- not yet on this screen, and not bold, so it stays below the title.
-  vim.api.nvim_set_hl(0, "LonghandVersion", { link = "Constant", default = true })
-  vim.api.nvim_set_hl(0, "LonghandKey", { link = "Special", default = true })
-  vim.api.nvim_set_hl(0, "LonghandFooter", { link = "Comment", default = true })
-end
-
-local function dash_render()
-  local buf = dash.buf
-  if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-  local win = vim.fn.bufwinid(buf)
-  if win == -1 then return end
-  local W, H = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
-
-  local art, art_hls, art_w = hexagram(12, "Neovim", "Longhand", LOCK.release and ("v" .. LOCK.release))
-  -- The menu in as many columns (3, 2 or 1) as the window is wide enough
-  -- for, so a narrow window (a tmux pane) gets every item.
-  local function menu_in(cols)
-    local m = {}
-    for i = 1, #DASH_ITEMS, cols do
-      local row = {}
-      for j = i, math.min(i + cols - 1, #DASH_ITEMS) do
-        row[#row + 1] = ("%s  %-15s"):format(DASH_ITEMS[j][1], DASH_ITEMS[j][2])
-      end
-      m[#m + 1] = (table.concat(row, "  "):gsub("%s+$", ""))
+    for r = 0, n - 1 do                    -- upward triangle
+      put(r, c0 - r, "/", "LonghandUp")
+      put(r, c0 + 1 + r, "\\", "LonghandUp")
     end
-    return m
-  end
-  local menu
-  for _, cols in ipairs({ 3, 2, 1 }) do
-    menu = menu_in(cols)
-    local widest = 0
-    for _, l in ipairs(menu) do widest = math.max(widest, #l) end
-    if widest <= W then break end
-  end
-  -- The line under the menu loses its least useful parts (start-up time,
-  -- then the plugin count) until it fits; nothing is shown if even the
-  -- Neovim version does not.
-  local stats = (function()
-    local v = vim.version()
-    local parts = { ("Neovim %d.%d.%d"):format(v.major, v.minor, v.patch) }
-    local ok, lazy = pcall(require, "lazy")
-    if ok then
-      local st = lazy.stats()
-      parts[2] = ("%d plugins"):format(st.count)
-      if st.startuptime and st.startuptime > 0 then
-        parts[3] = ("started in %d ms"):format(math.floor(st.startuptime + 0.5))
+    for r = k, k + n - 1 do                -- downward triangle
+      put(r, (c0 - n + 1) + (r - k), "\\", "LonghandDown")
+      put(r, (c0 + n) - (r - k), "/", "LonghandDown")
+    end
+    for c = c0 - n + 2, c0 + n - 1 do put(n - 1, c, "_", "LonghandUp") end   -- upward base
+    for c = c0 - n + 1, c0 + n do put(k - 1, c, "_", "LonghandDown") end     -- downward top
+    local mid = math.floor((n - 1 + k) / 2)   -- the widest rows of the hexagon
+    -- The texts are written into cells of the finished grid, never spliced into
+    -- a line, so the star keeps its shape whatever their length. A text is
+    -- drawn only where it and one blank on each side fit between the lines;
+    -- one that would not fit (a very long version) is left out.
+    local texts = { { title1, "LonghandTitle" }, { title2, "LonghandTitle" }, { version, "LonghandVersion" } }
+    for i, t in ipairs(texts) do
+      local text, hl, r = t[1], t[2], mid + i - 1
+      if text then
+        local start = c0 - math.floor((#text - 1) / 2)
+        local fits = true
+        for c = start - 1, start + #text do
+          if not (grid[r][c] and grid[r][c][1] == " ") then fits = false end
+        end
+        if fits then
+          for j = 1, #text do grid[r][start + j - 1] = { text:sub(j, j), hl } end
+        end
       end
     end
-    for n = #parts, 1, -1 do
-      local s = table.concat(parts, " · ", 1, n)
-      if vim.fn.strdisplaywidth(s) <= W then return s end
+    local lines, hls = {}, {}
+    for r = 0, rows - 1 do
+      local chars = {}
+      for c = 0, width - 1 do
+        chars[#chars + 1] = grid[r][c][1]
+        if grid[r][c][2] then table.insert(hls, { r, c, grid[r][c][2] }) end
+      end
+      lines[#lines + 1] = (table.concat(chars):gsub("%s+$", ""))
     end
-    return ""
-  end)()
+    return lines, hls, width
+  end
 
-  local show_art = H >= #art + #menu + 6 and W >= art_w + 2
-  local body, kinds = {}, {}
-  if show_art then
-    for _, l in ipairs(art) do body[#body + 1] = l; kinds[#kinds + 1] = "art" end
+  -- { key, label, command }: the key and the label come from the start.*
+  -- actions of KEYS (section 1a); an action without a key is left out.
+  local DASH_ITEMS = {}
+  for _, item in ipairs({
+    { "start.files", "FzfLua files" }, { "start.recent", "FzfLua oldfiles" },
+    { "start.grep", "FzfLua live_grep" }, { "start.session", "lua require('persistence').load()" },
+    { "start.explorer", "Neotree toggle" }, { "start.config", "edit $MYVIMRC" },
+    { "start.doctor", "Longhand doctor" }, { "start.plugins", "Lazy" }, { "start.quit", "qa" },
+  }) do
+    local key = Keys.keys_of(item[1])[1]
+    if key then DASH_ITEMS[#DASH_ITEMS + 1] = { key, Keys.ACTION[item[1]][4], item[2] } end
+  end
+
+  -- A namespace groups highlights (extmarks) so they can be cleared together.
+  local dash = { buf = nil, ns = vim.api.nvim_create_namespace("longhand_dashboard") }
+
+  local function dash_highlights()
+    -- default = true: only if the colour scheme has not defined the group itself.
+    vim.api.nvim_set_hl(0, "LonghandUp", { link = "Function", default = true })
+    vim.api.nvim_set_hl(0, "LonghandDown", { link = "Statement", default = true })
+    vim.api.nvim_set_hl(0, "LonghandTitle", { link = "Title", default = true })
+    -- The release under the title: cyan in Solarized (Constant), the one accent
+    -- not yet on this screen, and not bold, so it stays below the title.
+    vim.api.nvim_set_hl(0, "LonghandVersion", { link = "Constant", default = true })
+    vim.api.nvim_set_hl(0, "LonghandKey", { link = "Special", default = true })
+    vim.api.nvim_set_hl(0, "LonghandFooter", { link = "Comment", default = true })
+  end
+
+  local function dash_render()
+    local buf = dash.buf
+    if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
+    local win = vim.fn.bufwinid(buf)
+    if win == -1 then return end
+    local W, H = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
+
+    local art, art_hls, art_w = hexagram(12, "Neovim", "Longhand", LOCK.release and ("v" .. LOCK.release))
+    -- The menu in as many columns (3, 2 or 1) as the window is wide enough
+    -- for, so a narrow window (a tmux pane) gets every item.
+    local function menu_in(cols)
+      local m = {}
+      for i = 1, #DASH_ITEMS, cols do
+        local row = {}
+        for j = i, math.min(i + cols - 1, #DASH_ITEMS) do
+          row[#row + 1] = ("%s  %-15s"):format(DASH_ITEMS[j][1], DASH_ITEMS[j][2])
+        end
+        m[#m + 1] = (table.concat(row, "  "):gsub("%s+$", ""))
+      end
+      return m
+    end
+    local menu
+    for _, cols in ipairs({ 3, 2, 1 }) do
+      menu = menu_in(cols)
+      local widest = 0
+      for _, l in ipairs(menu) do widest = math.max(widest, #l) end
+      if widest <= W then break end
+    end
+    -- The line under the menu loses its least useful parts (start-up time,
+    -- then the plugin count) until it fits; nothing is shown if even the
+    -- Neovim version does not.
+    local stats = (function()
+      local v = vim.version()
+      local parts = { ("Neovim %d.%d.%d"):format(v.major, v.minor, v.patch) }
+      local ok, lazy = pcall(require, "lazy")
+      if ok then
+        local st = lazy.stats()
+        parts[2] = ("%d plugins"):format(st.count)
+        if st.startuptime and st.startuptime > 0 then
+          parts[3] = ("started in %d ms"):format(math.floor(st.startuptime + 0.5))
+        end
+      end
+      for n = #parts, 1, -1 do
+        local s = table.concat(parts, " · ", 1, n)
+        if vim.fn.strdisplaywidth(s) <= W then return s end
+      end
+      return ""
+    end)()
+
+    local show_art = H >= #art + #menu + 6 and W >= art_w + 2
+    local body, kinds = {}, {}
+    if show_art then
+      for _, l in ipairs(art) do body[#body + 1] = l; kinds[#kinds + 1] = "art" end
+      body[#body + 1] = ""; kinds[#kinds + 1] = ""
+    end
+    for _, l in ipairs(menu) do body[#body + 1] = l; kinds[#kinds + 1] = "menu" end
     body[#body + 1] = ""; kinds[#kinds + 1] = ""
-  end
-  for _, l in ipairs(menu) do body[#body + 1] = l; kinds[#kinds + 1] = "menu" end
-  body[#body + 1] = ""; kinds[#kinds + 1] = ""
-  body[#body + 1] = stats; kinds[#kinds + 1] = "footer"
+    body[#body + 1] = stats; kinds[#kinds + 1] = "footer"
 
-  local top = math.max(0, math.floor((H - #body) / 2))
-  local lines, pads = {}, {}
-  for _ = 1, top do lines[#lines + 1] = "" end
-  local block_w = 0
-  for i, l in ipairs(body) do
-    if kinds[i] ~= "footer" then block_w = math.max(block_w, vim.fn.strdisplaywidth(l)) end
-  end
-  if show_art then block_w = math.max(block_w, art_w) end
-  for i, l in ipairs(body) do
-    local w = kinds[i] == "art" and art_w or (kinds[i] == "menu" and block_w or vim.fn.strdisplaywidth(l))
-    local pad = math.max(0, math.floor((W - w) / 2))
-    pads[i] = pad
-    lines[#lines + 1] = string.rep(" ", pad) .. l
-  end
+    local top = math.max(0, math.floor((H - #body) / 2))
+    local lines, pads = {}, {}
+    for _ = 1, top do lines[#lines + 1] = "" end
+    local block_w = 0
+    for i, l in ipairs(body) do
+      if kinds[i] ~= "footer" then block_w = math.max(block_w, vim.fn.strdisplaywidth(l)) end
+    end
+    if show_art then block_w = math.max(block_w, art_w) end
+    for i, l in ipairs(body) do
+      local w = kinds[i] == "art" and art_w or (kinds[i] == "menu" and block_w or vim.fn.strdisplaywidth(l))
+      local pad = math.max(0, math.floor((W - w) / 2))
+      pads[i] = pad
+      lines[#lines + 1] = string.rep(" ", pad) .. l
+    end
 
-  vim.bo[buf].modifiable = true
-  -- set_lines(buf, start, end, strict, lines): 0..-1 replaces the whole buffer.
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  vim.api.nvim_buf_clear_namespace(buf, dash.ns, 0, -1)
-  local function hl(row, col_s, col_e, group)
-    -- An extmark colours a span (row, col_s .. end_col) without touching the text.
-    vim.api.nvim_buf_set_extmark(buf, dash.ns, row, col_s, { end_col = col_e, hl_group = group })
-  end
-  for i, kind in ipairs(kinds) do
-    local row = top + i - 1
-    if kind == "menu" then
-      local text = body[i]
-      local s = 1
-      while true do
-        local a, b = text:find("%f[%w]%w%f[%W]  ", s)
-        if not a then break end
-        hl(row, pads[i] + a - 1, pads[i] + a, "LonghandKey")
-        s = b + 1
+    vim.bo[buf].modifiable = true
+    -- set_lines(buf, start, end, strict, lines): 0..-1 replaces the whole buffer.
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    vim.api.nvim_buf_clear_namespace(buf, dash.ns, 0, -1)
+    local function hl(row, col_s, col_e, group)
+      -- An extmark colours a span (row, col_s .. end_col) without touching the text.
+      vim.api.nvim_buf_set_extmark(buf, dash.ns, row, col_s, { end_col = col_e, hl_group = group })
+    end
+    for i, kind in ipairs(kinds) do
+      local row = top + i - 1
+      if kind == "menu" then
+        local text = body[i]
+        local s = 1
+        while true do
+          local a, b = text:find("%f[%w]%w%f[%W]  ", s)
+          if not a then break end
+          hl(row, pads[i] + a - 1, pads[i] + a, "LonghandKey")
+          s = b + 1
+        end
+      elseif kind == "footer" then
+        hl(row, pads[i], pads[i] + #body[i], "LonghandFooter")
       end
-    elseif kind == "footer" then
-      hl(row, pads[i], pads[i] + #body[i], "LonghandFooter")
+    end
+    if show_art then
+      for _, h in ipairs(art_hls) do hl(top + h[1], pads[1] + h[2], pads[1] + h[2] + 1, h[3]) end
     end
   end
-  if show_art then
-    for _, h in ipairs(art_hls) do hl(top + h[1], pads[1] + h[2], pads[1] + h[2] + 1, h[3]) end
-  end
-end
 
-local function dash_open()
-  -- Only for a bare `nvim`: no file arguments, no piped input, nothing typed.
-  if vim.fn.argc() > 0 or vim.g.longhand_stdin or HEADLESS then return end
-  local cur = vim.api.nvim_get_current_buf()
-  if vim.api.nvim_buf_get_name(cur) ~= "" or vim.bo[cur].modified
-    or vim.api.nvim_buf_line_count(cur) > 1 or #(vim.api.nvim_buf_get_lines(cur, 0, 1, false)[1] or "") > 0 then
-    return
+  local function dash_open()
+    -- Only for a bare `nvim`: no file arguments, no piped input, nothing typed.
+    if vim.fn.argc() > 0 or vim.g.longhand_stdin or HEADLESS then return end
+    local cur = vim.api.nvim_get_current_buf()
+    if vim.api.nvim_buf_get_name(cur) ~= "" or vim.bo[cur].modified
+      or vim.api.nvim_buf_line_count(cur) > 1 or #(vim.api.nvim_buf_get_lines(cur, 0, 1, false)[1] or "") > 0 then
+      return
+    end
+    dash_highlights()
+    local buf = vim.api.nvim_create_buf(false, true)
+    dash.buf = buf
+    vim.bo[buf].bufhidden = "wipe"
+    vim.bo[buf].filetype = "longhand"
+    vim.api.nvim_win_set_buf(0, buf)
+    local win = vim.api.nvim_get_current_win()
+    -- [0]: options local to this buffer-in-window; the next file gets the defaults back.
+    for opt, val in pairs({ number = false, relativenumber = false, cursorline = false, cursorcolumn = false,
+      colorcolumn = "", signcolumn = "no", list = false, foldcolumn = "0", spell = false, wrap = false }) do
+      vim.wo[win][0][opt] = val
+    end
+    if vim.api.nvim_buf_is_valid(cur) and cur ~= buf then pcall(vim.api.nvim_buf_delete, cur, {}) end
+    for _, item in ipairs(DASH_ITEMS) do
+      -- Fuzzy-finder items go through the fzf guard (section 9), like their keys.
+      local sub = item[3]:match("^FzfLua (%S+)$")
+      Keymaps.map("n", item[1], sub and Provision.fzf_cmd(sub) or ("<cmd>" .. item[3] .. "<CR>"), { buffer = buf, nowait = true, desc = item[2] })
+    end
+    dash_render()
+    local g = vim.api.nvim_create_augroup("longhand_dashboard", { clear = true })
+    -- The terminal may report its real size only after VimEnter; redraw then too.
+    vim.api.nvim_create_autocmd({ "VimResized", "WinResized", "UIEnter" }, { group = g, callback = dash_render })
+    vim.defer_fn(dash_render, 50)
+    vim.api.nvim_create_autocmd("User", { group = g, pattern = "VeryLazy", callback = dash_render })
+    vim.api.nvim_create_autocmd("ColorScheme", { group = g, callback = function() dash_highlights(); dash_render() end })
+    vim.api.nvim_create_autocmd("BufWipeout", { group = g, buffer = buf, callback = function()
+      dash.buf = nil
+      pcall(vim.api.nvim_del_augroup_by_id, g)
+    end })
   end
-  dash_highlights()
-  local buf = vim.api.nvim_create_buf(false, true)
-  dash.buf = buf
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].filetype = "longhand"
-  vim.api.nvim_win_set_buf(0, buf)
-  local win = vim.api.nvim_get_current_win()
-  -- [0]: options local to this buffer-in-window; the next file gets the defaults back.
-  for opt, val in pairs({ number = false, relativenumber = false, cursorline = false, cursorcolumn = false,
-    colorcolumn = "", signcolumn = "no", list = false, foldcolumn = "0", spell = false, wrap = false }) do
-    vim.wo[win][0][opt] = val
-  end
-  if vim.api.nvim_buf_is_valid(cur) and cur ~= buf then pcall(vim.api.nvim_buf_delete, cur, {}) end
-  for _, item in ipairs(DASH_ITEMS) do
-    -- Fuzzy-finder items go through the fzf guard (section 9), like their keys.
-    local sub = item[3]:match("^FzfLua (%S+)$")
-    map("n", item[1], sub and fzf_cmd(sub) or ("<cmd>" .. item[3] .. "<CR>"), { buffer = buf, nowait = true, desc = item[2] })
-  end
-  dash_render()
-  local g = vim.api.nvim_create_augroup("longhand_dashboard", { clear = true })
-  -- The terminal may report its real size only after VimEnter; redraw then too.
-  vim.api.nvim_create_autocmd({ "VimResized", "WinResized", "UIEnter" }, { group = g, callback = dash_render })
-  vim.defer_fn(dash_render, 50)
-  vim.api.nvim_create_autocmd("User", { group = g, pattern = "VeryLazy", callback = dash_render })
-  vim.api.nvim_create_autocmd("ColorScheme", { group = g, callback = function() dash_highlights(); dash_render() end })
-  vim.api.nvim_create_autocmd("BufWipeout", { group = g, buffer = buf, callback = function()
-    dash.buf = nil
-    pcall(vim.api.nvim_del_augroup_by_id, g)
-  end })
-end
 
--- `cmd | nvim -` reads stdin: remember it, so the start screen stays away.
-vim.api.nvim_create_autocmd("StdinReadPre", { callback = function() vim.g.longhand_stdin = true end })
-vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = dash_open })
+  -- `cmd | nvim -` reads stdin: remember it, so the start screen stays away.
+  vim.api.nvim_create_autocmd("StdinReadPre", { callback = function() vim.g.longhand_stdin = true end })
+  vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = dash_open })
+end
+require("longhand.dashboard")
 
 -- ============================================================================
 -- 14. Commands
 -- ============================================================================
+package.preload["longhand.commands"] = function()
 
--- :Longhand install [lang ...|all] — provision now instead of waiting to meet a file.
-local function lang_ids(args)
-  if #args == 0 then
-    local id = FT_LANG[vim.bo.filetype]
-    return id and { id } or {}
-  end
-  if args[1] == "all" then return vim.tbl_keys(LANGS) end
-  local ids = {}
-  for _, a in ipairs(args) do
-    local id = LANGS[a] and a or FT_LANG[a]
-    if id then ids[#ids + 1] = id else notify("Unknown language: " .. a, vim.log.levels.WARN) end
-  end
-  return ids
-end
-
--- In headless runs (:Longhand sync from the installer) we wait until everything settles.
-local function wait_until_idle(timeout_ms)
-  if not HEADLESS then return end
-  -- vim.wait keeps the event loop running (so downloads and callbacks make
-  -- progress) until no job is in flight, checking every 500 ms.
-  vim.wait(timeout_ms or 20 * 60 * 1000, function()
-    return next(inflight) == nil
-  end, 500)
-end
-
-local function provision(ids)
-  P.offered = {}
-  for _, id in ipairs(ids) do
-    P.ready[id] = nil
-    ensure_lang(id, { force = true })
-  end
-  wait_until_idle()
-end
-
--- :Longhand <subcommand> [arguments] is the one command that manages Longhand
--- itself. sub(name, fn, opts) registers a subcommand; the command (defined at
--- the end of this section) finds it by its first word and calls fn(cmd) with
--- what follows: cmd.args (the text) and cmd.fargs (the words, e.g.
--- { "python", "rust" }). opts:
---   nargs     0 (default), 1, "?" (zero or one) or "*" (any number)
---   complete  a function returning the words <Tab> may offer, or a
---             completion type for getcompletion() such as "dir"
---   usage     the arguments, shown when they are wrong; desc  one line
-local SUB = {}
-local function sub(name, fn, opts)
-  opts = opts or {}
-  SUB[name] = { fn = fn, nargs = opts.nargs or 0, complete = opts.complete, usage = opts.usage or "",
-    desc = opts.desc or "" }
-end
-
-sub("install", function(cmd)
-  provision(lang_ids(cmd.fargs))
-end, {
-  nargs = "*", usage = "<language>… | all", desc = "Provision language tooling now",
-  complete = function() return vim.list_extend({ "all" }, vim.tbl_keys(LANGS)) end,
-})
-
--- :Longhand prewarm [dir] — scan a project and provision every language it contains.
-sub("prewarm", function(cmd)
-  local root = vim.fs.normalize(vim.fn.fnamemodify(cmd.args ~= "" and cmd.args or ".", ":p"))
-  local seen, count = {}, 0
-  local skip = { [".git"] = true, node_modules = true, [".cache"] = true, build = true, target = true, [".venv"] = true }
-  -- vim.fs.dir walks a tree: yields (relative name, "file" | "directory" | ...);
-  -- skip(dir) returning false keeps it from descending into that directory.
-  for name, kind in vim.fs.dir(root, { depth = 6, skip = function(dir) return not skip[vim.fs.basename(dir)] end }) do
-    if kind == "file" then
-      count = count + 1
-      local ft = vim.filetype.match({ filename = joinpath(root, name) })
-      local id = ft and FT_LANG[ft]
-      if id then seen[id] = true end
-      if count > 20000 then break end
+  -- :Longhand install [lang ...|all] — provision now instead of waiting to meet a file.
+  local function lang_ids(args)
+    if #args == 0 then
+      local id = Languages.FT_LANG[vim.bo.filetype]
+      return id and { id } or {}
     end
-  end
-  local ids = vim.tbl_keys(seen)
-  table.sort(ids)
-  notify(("Prewarming %d language(s) found in %s: %s"):format(#ids, root, table.concat(ids, ", ")))
-  if HEADLESS then
-    for name in pairs(PORTABLE) do ensure_portable(name, function() end) end
-  end
-  provision(ids)
-end, { nargs = "?", complete = "dir", usage = "[directory]", desc = "Provision every language found in a directory" })
--- nargs = "?": zero or one argument; complete = "dir": <Tab> completes directories.
-
--- ---------------------------------------------------------------------------
--- 14a. Generations — what is live, and how it compares with the LOCK
--- ---------------------------------------------------------------------------
-local function installed_tools()   -- Mason package -> installed version
-  local ok, reg = pcall(require, "mason-registry")
-  if not ok then return nil end
-  local t = {}
-  for _, pkg in ipairs(reg.get_installed_packages()) do t[pkg.name] = pkg:get_installed_version() or "?" end
-  return t
-end
-
--- `git -C dir args…`, its output lines; nil when git fails (e.g. a commit that
--- is not in the local history).
-local function git_lines(dir, args)
-  local r = vim.system(vim.list_extend({ "git", "-C", dir }, args), { text = true }):wait()
-  if r.code ~= 0 then return nil end
-  return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
-end
-
--- lazy.nvim rewrites its lockfile only after its own operations (install,
--- update, clean, ...). Right after you delete a plugin's spec, the file still
--- names that plugin, and a :Longhand pin reading it would write the deleted plugin
--- back into the LOCK. So rewrite the file first from the live truth:
--- lazy.manage.lock.update() (a lazy.nvim internal) records every plugin that is
--- declared now and installed, at the commit actually checked out.
-local function refresh_lockfile()
-  local ok, lock = pcall(require, "lazy.manage.lock")   -- pcall: lazy may be missing
-  if ok then pcall(lock.update) end
-end
-
--- Plugin directories still on disk but no longer declared. lazy.nvim lists
--- them in Config.to_clean when it reads the specs; :Longhand sync deletes them.
-local function undeclared_plugins()
-  local ok, cfg = pcall(require, "lazy.core.config")
-  return ok and #(cfg.to_clean or {}) or 0
-end
-
--- What is running right now, in LOCK form. A generation is init.lua, the
--- Neovim release and the plugin commits; language tools (servers,
--- formatters, debuggers) are not part of it: they are installed at their
--- latest version the first time a language is opened.
-local function live_lock()
-  refresh_lockfile()   -- see above: never trust a stale lockfile
-  return {
-    pinned = os.date("%Y-%m-%d %H:%M"),
-    neovim = LC.running_tag(),
-    plugins = LC.json_read(FILE.lockfile) or {},
-  }
-end
-
--- "pinned", "modified" or "candidate", with the reasons.
-local function generation_state()
-  local cand = LC.json_read(FILE.candidate)
-  if cand then
-    -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
-    -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
-    if cand.scope == "release" then
-      return "candidate", { ("trying release %s (was %s); %s"):format(cand.to or "?", cand.from or "unknown",
-        ({ clean = "you had no changes of your own", merged = "your changes to init.lua are merged in",
-          replace = "your changes to init.lua were replaced" })[cand.how] or "") }
+    if args[1] == "all" then return vim.tbl_keys(Languages.LANGS) end
+    local ids = {}
+    for _, a in ipairs(args) do
+      local id = Languages.LANGS[a] and a or Languages.FT_LANG[a]
+      if id then ids[#ids + 1] = id else notify("Unknown language: " .. a, vim.log.levels.WARN) end
     end
-    local nvim = cand.new ~= cand.prev and (", Neovim %s → %s"):format(cand.prev or "?", cand.new or "?") or ""
-    return "candidate", { cand.scope == "neovim" and ("trying Neovim %s; was %s"):format(cand.new or "?", cand.prev or "?")
-      or ("trying %s update(s)%s"):format(cand.scope == "all" and ("all " .. (cand.count or "")) or (cand.count or "?") .. " selected", nvim) }
+    return ids
   end
-  local why = {}
-  local gen = LC.gen_current()
-  if not gen then
-    why[#why + 1] = "no generation stored yet (install with `nvim -l init.lua install`, or :Longhand pin)"
-  elseif LC.gen_text(gen) ~= LC.norm(LC.read_file(FILE.init)) then
-    why[#why + 1] = "init.lua was edited since generation " .. gen
+
+  -- In headless runs (:Longhand sync from the installer) we wait until everything settles.
+  local function wait_until_idle(timeout_ms)
+    if not HEADLESS then return end
+    -- vim.wait keeps the event loop running (so downloads and callbacks make
+    -- progress) until no job is in flight, checking every 500 ms.
+    vim.wait(timeout_ms or 20 * 60 * 1000, function()
+      return next(Provision.inflight) == nil
+    end, 500)
   end
-  if LC.running_tag() ~= LOCK.neovim then
-    why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
-  end
-  refresh_lockfile()   -- compare what is declared and checked out, not a stale file
-  local lf, moved = LC.json_read(FILE.lockfile) or {}, 0
-  for name, p in pairs(lf) do
-    if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
-  end
-  for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
-  if moved > 0 then why[#why + 1] = moved .. " plugin(s) differ from the LOCK" end
-  local stale = undeclared_plugins()
-  if stale > 0 then why[#why + 1] = stale .. " plugin directory(ies) no longer declared (:Longhand sync removes them)" end
-  return #why == 0 and "pinned" or "modified", why
-end
 
--- Rebuild every installed parser: they are compiled against one Neovim.
-local function rebuild_parsers(cb)
-  local ok, nts = pcall(require, "nvim-treesitter")
-  if not ok then return cb(false, "nvim-treesitter is not available") end
-  local list = nts.get_installed("parsers")
-  if #list == 0 then return cb(true) end
-  offer_sysdep("cc", function(cc_ok, why)
-    if not cc_ok then return cb(false, why) end
-    once("parsers:rebuild", function(done)
-      busy("parsers", true)
-      local saved_cache = vim.env.XDG_CACHE_HOME
-      vim.env.XDG_CACHE_HOME = DIR.xdg
-      nts.install(list, { force = true }):await(main(function(err)
-        vim.env.XDG_CACHE_HOME = saved_cache
-        busy("parsers", false)
-        done(not err, err and tostring(err) or nil)
-      end))
-    end, cb)
-  end)
-end
-
-local function clear_pending(key)
-  local p = LC.json_read(FILE.pending) or {}
-  p[key] = nil
-  if next(p) then LC.json_write(FILE.pending, p) else os.remove(FILE.pending) end
-end
-
--- A switch to another Neovim left the parsers to be rebuilt by the new one.
--- VimEnter fires once start-up is complete (plugins loaded, UI ready);
--- the work waits a further 800 ms (defer_fn) so the editor appears first.
-vim.api.nvim_create_autocmd("VimEnter", {
-  once = true,
-  callback = function()
-    local p = LC.json_read(FILE.pending)
-    if HEADLESS or not (p and p.parsers) then return end
-    vim.defer_fn(function()
-      notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
-      rebuild_parsers(function(ok, why)
-        if ok then clear_pending("parsers"); notify("Parsers rebuilt.")
-        else notify("Parser rebuild failed: " .. tostring(why) .. " — :Longhand sync retries.", vim.log.levels.WARN) end
-      end)
-    end, 800)
-  end,
-})
-
--- :Longhand sync — make the plugins match the LOCK, fetch the command-line tools,
--- and rebuild parsers left for the Neovim now in place.
--- The installer and every switch run it under the new Neovim, headless.
-sub("sync", function()
-  local ok_lazy, manage = pcall(require, "lazy.manage")
-  if ok_lazy then
-    notify("Plugins: installing what is missing …")
-    -- lazy rewrites its lockfile from the checkouts after every operation, so
-    -- hand it the LOCK afresh before each step rather than trusting the file.
-    local lock = require("lazy.manage.lock")
-    -- lazy.manage (install / restore / clean) and lazy.manage.lock are
-    -- lazy.nvim internals, the same code its :Lazy commands run. lock.lock is
-    -- its in-memory copy of the lockfile; _loaded = true stops it re-reading.
-    local function from_lock()
-      LC.json_write(FILE.lockfile, LOCK.plugins)
-      lock.lock, lock._loaded = vim.deepcopy(LOCK.plugins), true
+  local function provision(ids)
+    Provision.P.offered = {}
+    for _, id in ipairs(ids) do
+      Provision.P.ready[id] = nil
+      Provision.ensure_lang(id, { force = true })
     end
-    from_lock()
-    manage.install({ wait = true, show = false, lockfile = true })
-    manage.clean({ wait = true, show = false })
-    -- Only plugins not already at the LOCK's commit are restored: :Lazy
-    -- restore fetches every plugin it is given, even one already in place.
-    -- What is checked out comes from git itself; a plugin not installed
-    -- (no longer declared, so just cleaned) is skipped.
-    local moved = {}
-    for name, want in pairs(LOCK.plugins) do
-      local dir = joinpath(DIR.data, "lazy", name)
-      if want.commit and uv.fs_stat(dir) then
-        local head = git_lines(dir, { "rev-parse", "HEAD" })
-        if not (head and head[1] == want.commit) then moved[#moved + 1] = name end
-      end
-    end
-    table.sort(moved)
-    if #moved > 0 then
-      notify(("Plugins: checking out the LOCK's commit for %s"):format(table.concat(moved, ", ")))
-      from_lock()
-      -- require("lazy").restore = :Lazy restore [plugins]: only the plugins named.
-      require("lazy").restore({ plugins = moved, wait = true, show = false })
-    end
-    pin_lazy_self()
-    pcall(lock.update)   -- the lockfile now records exactly what is checked out
-  end
-  -- The command-line tools the editor relies on everywhere: fzf (every
-  -- fuzzy-finder key), ripgrep and fd. Fetched here, so they are present the
-  -- first time the editor opens, not a few seconds after.
-  notify("Command-line tools: " .. table.concat(vim.tbl_keys(PORTABLE), ", "))
-  for name in pairs(PORTABLE) do
-    ensure_portable(name, function(ok, why)
-      if not ok then notify("Tool " .. name .. ": " .. tostring(why), vim.log.levels.WARN) end
-    end)
-  end
-  wait_until_idle()
-  if (LC.json_read(FILE.pending) or {}).parsers then
-    rebuild_parsers(function(ok, why)
-      if ok then clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
-    end)
     wait_until_idle()
   end
-  notify("Sync finished.")
-end, { desc = "Bring plugins in line with the LOCK; fetch rg, fd and fzf; rebuild pending parsers" })
 
--- Switch the live generation, then sync it in a window you can watch.
-local function go_to_generation(name, action)
-  local ok, err = pcall(LC.switch, name)
-  if not ok then return notify(action .. " failed: " .. tostring(err), vim.log.levels.ERROR) end
-  LC.history(action, name)
-  -- A new process: the Neovim and init.lua just switched to, run headless.
-  -- "+cmd" runs an Ex command after start-up; "+qa" quits when it is done.
-  local sync = { LC.current_exe(), "--headless", "+Longhand sync", "+qa" }
-  local function done(code)
-    notify(("Now on generation %s%s. Restart Neovim to use it."):format(name,
-      code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)"))
+  -- :Longhand <subcommand> [arguments] is the one command that manages Longhand
+  -- itself. sub(name, fn, opts) registers a subcommand; the command (defined at
+  -- the end of this section) finds it by its first word and calls fn(cmd) with
+  -- what follows: cmd.args (the text) and cmd.fargs (the words, e.g.
+  -- { "python", "rust" }). opts:
+  --   nargs     0 (default), 1, "?" (zero or one) or "*" (any number)
+  --   complete  a function returning the words <Tab> may offer, or a
+  --             completion type for getcompletion() such as "dir"
+  --   usage     the arguments, shown when they are wrong; desc  one line
+  local SUB = {}
+  local function sub(name, fn, opts)
+    opts = opts or {}
+    SUB[name] = { fn = fn, nargs = opts.nargs or 0, complete = opts.complete, usage = opts.usage or "",
+      desc = opts.desc or "" }
   end
-  if HEADLESS then return done(vim.system(sync):wait().code) end
-  float_term(sync, action .. " → " .. name, done)
-end
 
--- :Longhand update-unsafe [--all | vX.Y.Z] — try upstream's newest as a candidate.
---   (no argument)  check what is newer, then choose in a checklist
---   --all          take everything newer, without asking
---   vX.Y.Z         change only Neovim, to that release
--- "Unsafe": these versions come straight from each project and nobody has
--- proven them together, unlike a release of Longhand (:Longhand update, below).
--- Whatever is taken becomes a candidate: restart, try it (:Longhand diff shows
--- what changed), then :Longhand pin keeps it or :Longhand rollback drops it.
-local tag_cache
-local function release_tags()
-  tag_cache = tag_cache or LC.release_tags()
-  return tag_cache
-end
+  sub("install", function(cmd)
+    provision(lang_ids(cmd.fargs))
+  end, {
+    nargs = "*", usage = "<language>… | all", desc = "Provision language tooling now",
+    complete = function() return vim.list_extend({ "all" }, vim.tbl_keys(Languages.LANGS)) end,
+  })
 
--- Plugins `name` depends on, directly or not, as declared in its spec
--- (lazy.nvim keeps `dependencies` as a list of plugin names).
-local function plugin_deps(name, out)
-  out = out or {}
-  local ok, cfg = pcall(require, "lazy.core.config")
-  local p = ok and cfg.plugins[name]
-  for _, dep in ipairs(p and p.dependencies or {}) do
-    if not out[dep] then out[dep] = true; plugin_deps(dep, out) end
-  end
-  return out
-end
-
--- Find everything newer, without changing anything, and call back with a
--- list of items: { kind = "neovim" | "plugin", name, detail, … }.
--- Plugins: lazy.nvim's check fetches each repository and records in
--- plugin._.updates where an update would move it (from/to commits).
-local function check_updates(cb)
-  local items, problems = {}, {}
-  local newest = release_tags()[#release_tags()]
-  local cur, new = LC.parse_tag(LOCK.neovim), newest and LC.parse_tag(newest)
-  if new and cur and (new[1] > cur[1] or (new[1] == cur[1] and (new[2] > cur[2] or (new[2] == cur[2] and new[3] > cur[3])))) then
-    local minor = new[1] ~= cur[1] or new[2] ~= cur[2]
-    items[#items + 1] = { kind = "neovim", name = "Neovim", tag = newest,
-      detail = ("%s → %s%s"):format(LOCK.neovim, newest, minor and "   (new minor version: plugins not yet proven on it)" or "") }
-  end
-  local jobs = {}
-  jobs[#jobs + 1] = function(done)
-    local ok_lazy, manage = pcall(require, "lazy.manage")
-    if not ok_lazy then return done(false, "lazy.nvim is not available") end
-    manage.check({ show = false }):wait(main(function()
-      local cfg = require("lazy.core.config")
-      local names = vim.tbl_keys(cfg.plugins)
-      table.sort(names)
-      for _, name in ipairs(names) do
-        local p = cfg.plugins[name]
-        local up = p._.updates
-        if up and up.from and up.to and up.from.commit ~= up.to.commit then
-          local n = git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
-          n = n and tonumber(n[1])
-          items[#items + 1] = { kind = "plugin", name = name,
-            detail = n and ("%d new commit%s"):format(n, n == 1 and "" or "s") or "new commits" }
-        end
-      end
-      done(true)
-    end))
-  end
-  all(jobs, function(results)
-    for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
-    -- Neovim first, then plugins sorted by name.
-    local order = { neovim = 1, plugin = 2 }
-    table.sort(items, function(a, b)
-      if a.kind ~= b.kind then return order[a.kind] < order[b.kind] end
-      return a.name < b.name
-    end)
-    cb(items, problems)
-  end)
-end
-
--- Make the chosen items a candidate: the Neovim build (if chosen) goes in
--- place, then the chosen plugins are updated. Parsers follow
--- nvim-treesitter, whose plugin decides their versions.
-local function apply_updates(chosen, scope)
-  local ok, err = pcall(function()
-    local base = LC.gen_current() or LC.fail("no generation stored yet; :Longhand pin first")
-    local tag, plugins, parsers = LOCK.neovim, {}, false
-    for _, it in ipairs(chosen) do
-      if it.kind == "neovim" then tag = it.tag
-      else
-        plugins[#plugins + 1] = it.name
-        if it.name == "nvim-treesitter" then parsers = true end
+  -- :Longhand prewarm [dir] — scan a project and provision every language it contains.
+  sub("prewarm", function(cmd)
+    local root = vim.fs.normalize(vim.fn.fnamemodify(cmd.args ~= "" and cmd.args or ".", ":p"))
+    local seen, count = {}, 0
+    local skip = { [".git"] = true, node_modules = true, [".cache"] = true, build = true, target = true, [".venv"] = true }
+    -- vim.fs.dir walks a tree: yields (relative name, "file" | "directory" | ...);
+    -- skip(dir) returning false keeps it from descending into that directory.
+    for name, kind in vim.fs.dir(root, { depth = 6, skip = function(dir) return not skip[vim.fs.basename(dir)] end }) do
+      if kind == "file" then
+        count = count + 1
+        local ft = vim.filetype.match({ filename = joinpath(root, name) })
+        local id = ft and Languages.FT_LANG[ft]
+        if id then seen[id] = true end
+        if count > 20000 then break end
       end
     end
-    if tag ~= LC.current_tag() then
-      LC.fetch_neovim(tag)
-      LC.set_current(tag)
-      local p = LC.json_read(FILE.pending) or {}
-      p.parsers = true   -- parsers are compiled against one Neovim
-      LC.json_write(FILE.pending, p)
+    local ids = vim.tbl_keys(seen)
+    table.sort(ids)
+    notify(("Prewarming %d language(s) found in %s: %s"):format(#ids, root, table.concat(ids, ", ")))
+    if HEADLESS then
+      for name in pairs(Provision.PORTABLE) do Provision.ensure_portable(name, function() end) end
     end
-    LC.json_write(FILE.candidate, { base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
-    local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
-    LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
+    provision(ids)
+  end, { nargs = "?", complete = "dir", usage = "[directory]", desc = "Provision every language found in a directory" })
+  -- nargs = "?": zero or one argument; complete = "dir": <Tab> completes directories.
 
-    local jobs = {}
-    if #plugins > 0 then
-      jobs[#jobs + 1] = function(cb)
-        -- show = false: no :Lazy window; only the named plugins are updated.
-        require("lazy.manage").update({ show = false, plugins = plugins }):wait(function() cb(true) end)
+  -- ---------------------------------------------------------------------------
+  -- 14a. Generations — what is live, and how it compares with the LOCK
+  -- ---------------------------------------------------------------------------
+  local function installed_tools()   -- Mason package -> installed version
+    local ok, reg = pcall(require, "mason-registry")
+    if not ok then return nil end
+    local t = {}
+    for _, pkg in ipairs(reg.get_installed_packages()) do t[pkg.name] = pkg:get_installed_version() or "?" end
+    return t
+  end
+
+  -- `git -C dir args…`, its output lines; nil when git fails (e.g. a commit that
+  -- is not in the local history).
+  local function git_lines(dir, args)
+    local r = vim.system(vim.list_extend({ "git", "-C", dir }, args), { text = true }):wait()
+    if r.code ~= 0 then return nil end
+    return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
+  end
+
+  -- lazy.nvim rewrites its lockfile only after its own operations (install,
+  -- update, clean, ...). Right after you delete a plugin's spec, the file still
+  -- names that plugin, and a :Longhand pin reading it would write the deleted plugin
+  -- back into the LOCK. So rewrite the file first from the live truth:
+  -- lazy.manage.lock.update() (a lazy.nvim internal) records every plugin that is
+  -- declared now and installed, at the commit actually checked out.
+  local function refresh_lockfile()
+    local ok, lock = pcall(require, "lazy.manage.lock")   -- pcall: lazy may be missing
+    if ok then pcall(lock.update) end
+  end
+
+  -- Plugin directories still on disk but no longer declared. lazy.nvim lists
+  -- them in Config.to_clean when it reads the specs; :Longhand sync deletes them.
+  local function undeclared_plugins()
+    local ok, cfg = pcall(require, "lazy.core.config")
+    return ok and #(cfg.to_clean or {}) or 0
+  end
+
+  -- What is running right now, in LOCK form. A generation is init.lua, the
+  -- Neovim release and the plugin commits; language tools (servers,
+  -- formatters, debuggers) are not part of it: they are installed at their
+  -- latest version the first time a language is opened.
+  local function live_lock()
+    refresh_lockfile()   -- see above: never trust a stale lockfile
+    return {
+      pinned = os.date("%Y-%m-%d %H:%M"),
+      neovim = LC.running_tag(),
+      plugins = LC.json_read(FILE.lockfile) or {},
+    }
+  end
+
+  -- "pinned", "modified" or "candidate", with the reasons.
+  local function generation_state()
+    local cand = LC.json_read(FILE.candidate)
+    if cand then
+      -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
+      -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
+      if cand.scope == "release" then
+        return "candidate", { ("trying release %s (was %s); %s"):format(cand.to or "?", cand.from or "unknown",
+          ({ clean = "you had no changes of your own", merged = "your changes to init.lua are merged in",
+            replace = "your changes to init.lua were replaced" })[cand.how] or "") }
       end
+      local nvim = cand.new ~= cand.prev and (", Neovim %s → %s"):format(cand.prev or "?", cand.new or "?") or ""
+      return "candidate", { cand.scope == "neovim" and ("trying Neovim %s; was %s"):format(cand.new or "?", cand.prev or "?")
+        or ("trying %s update(s)%s"):format(cand.scope == "all" and ("all " .. (cand.count or "")) or (cand.count or "?") .. " selected", nvim) }
     end
-    local ok_ts, nts = pcall(require, "nvim-treesitter")
-    if parsers and ok_ts and #nts.get_installed("parsers") > 0 then
-      jobs[#jobs + 1] = function(cb)
+    local why = {}
+    local gen = LC.gen_current()
+    if not gen then
+      why[#why + 1] = "no generation stored yet (install with `nvim -l init.lua install`, or :Longhand pin)"
+    elseif LC.gen_text(gen) ~= LC.norm(LC.read_file(FILE.init)) then
+      why[#why + 1] = "init.lua was edited since generation " .. gen
+    end
+    if LC.running_tag() ~= LOCK.neovim then
+      why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
+    end
+    refresh_lockfile()   -- compare what is declared and checked out, not a stale file
+    local lf, moved = LC.json_read(FILE.lockfile) or {}, 0
+    for name, p in pairs(lf) do
+      if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
+    end
+    for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
+    if moved > 0 then why[#why + 1] = moved .. " plugin(s) differ from the LOCK" end
+    local stale = undeclared_plugins()
+    if stale > 0 then why[#why + 1] = stale .. " plugin directory(ies) no longer declared (:Longhand sync removes them)" end
+    return #why == 0 and "pinned" or "modified", why
+  end
+
+  -- Rebuild every installed parser: they are compiled against one Neovim.
+  local function rebuild_parsers(cb)
+    local ok, nts = pcall(require, "nvim-treesitter")
+    if not ok then return cb(false, "nvim-treesitter is not available") end
+    local list = nts.get_installed("parsers")
+    if #list == 0 then return cb(true) end
+    Provision.offer_sysdep("cc", function(cc_ok, why)
+      if not cc_ok then return cb(false, why) end
+      Provision.once("parsers:rebuild", function(done)
+        Provision.busy("parsers", true)
         local saved_cache = vim.env.XDG_CACHE_HOME
         vim.env.XDG_CACHE_HOME = DIR.xdg
-        -- nvim-treesitter's update returns a task; :await(cb) calls back when
-        -- it ends (err is nil on success).
-        nts.update():await(main(function(e)
+        nts.install(list, { force = true }):await(Provision.main(function(err)
           vim.env.XDG_CACHE_HOME = saved_cache
-          cb(not e, e and ("parsers: " .. tostring(e)) or nil)
+          Provision.busy("parsers", false)
+          done(not err, err and tostring(err) or nil)
         end))
-      end
-    end
-    notify(("Updating %d item(s) …"):format(#chosen))
-    busy("update", true)
-    all(jobs, function(results)
-      busy("update", false)
-      local problems = {}
-      for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
-      -- One line (a longer message brings up "Press ENTER").
-      notify(#problems == 0 and "Candidate ready. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."
-        or ("Candidate ready with problems: %s"):format(table.concat(problems, "; ")),
-        #problems == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+      end, cb)
     end)
-  end)
-  if not ok then notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
-end
-
--- The checklist: one line per item, nothing ticked at first. Ticking a plugin
--- also ticks the plugins it depends on that have updates too (not the other
--- way round); a dependency of a ticked plugin says so, even if unticked.
-local function choose_updates(items)
-  local on = {}
-  local index = {}   -- plugin name -> item number
-  for i, it in ipairs(items) do if it.kind == "plugin" then index[it.name] = i end end
-  local head = { "Space ticks · a all · n none · Enter updates the ticked items · q cancels", "" }
-  local namew = 0
-  for _, it in ipairs(items) do namew = math.max(namew, #it.name) end
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-
-  local function render()
-    local needed_by = {}   -- dependency -> the ticked plugin needing it
-    for i, it in ipairs(items) do
-      if on[i] and it.kind == "plugin" then
-        for dep in pairs(plugin_deps(it.name)) do needed_by[dep] = needed_by[dep] or it.name end
-      end
-    end
-    local lines = vim.list_extend({}, head)
-    for i, it in ipairs(items) do
-      local note = it.kind == "plugin" and needed_by[it.name] and ("   (needed by " .. needed_by[it.name] .. ")") or ""
-      -- ✓ rather than √: √ is "ambiguous width" in Unicode, drawn two cells
-      -- wide by many CJK terminals while Neovim counts one.
-      lines[#lines + 1] = ("%s %-" .. namew .. "s   %s%s"):format(on[i] and "[✓]" or "[ ]", it.name, it.detail, note)
-    end
-    vim.bo[buf].modifiable = true
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modifiable = false
   end
 
-  local function current() return vim.api.nvim_win_get_cursor(0)[1] - #head end
-  local function toggle()
-    local i = current()
-    if not items[i] then return end
-    on[i] = not on[i]
-    if on[i] and items[i].kind == "plugin" then
-      for dep in pairs(plugin_deps(items[i].name)) do
-        if index[dep] then on[index[dep]] = true end
-      end
-    end
-    render()
+  local function clear_pending(key)
+    local p = LC.json_read(FILE.pending) or {}
+    p[key] = nil
+    if next(p) then LC.json_write(FILE.pending, p) else os.remove(FILE.pending) end
   end
-  local function set_all(v) for i in ipairs(items) do on[i] = v end; render() end
 
-  render()
-  local w = math.min(vim.o.columns - 4, math.max(78, namew + 60))
-  local h = math.min(vim.o.lines - 4, #items + #head)
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor", width = w, height = h, border = "rounded",
-    row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
-    title = " Longhand update-unsafe ", title_pos = "center",
-  })
-  -- No inherited line numbers; one line per item (no wrapping), the current
-  -- one highlighted.
-  vim.wo[win].number, vim.wo[win].relativenumber = false, false
-  vim.wo[win].wrap, vim.wo[win].cursorline = false, true
-  -- The cursor stays inside the brackets of an item line: column 1 (0-based)
-  -- of the lines below the header. Any move (j/k, gg/G, a mouse click) is
-  -- put back there.
-  vim.api.nvim_win_set_cursor(win, { #head + 1, 1 })
-  vim.api.nvim_create_autocmd("CursorMoved", {
-    buffer = buf,
+  -- A switch to another Neovim left the parsers to be rebuilt by the new one.
+  -- VimEnter fires once start-up is complete (plugins loaded, UI ready);
+  -- the work waits a further 800 ms (defer_fn) so the editor appears first.
+  vim.api.nvim_create_autocmd("VimEnter", {
+    once = true,
     callback = function()
-      local row = vim.api.nvim_win_get_cursor(0)[1]
-      row = math.max(#head + 1, math.min(row, #head + #items))
-      vim.api.nvim_win_set_cursor(0, { row, 1 })
+      local p = LC.json_read(FILE.pending)
+      if HEADLESS or not (p and p.parsers) then return end
+      vim.defer_fn(function()
+        notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
+        rebuild_parsers(function(ok, why)
+          if ok then clear_pending("parsers"); notify("Parsers rebuilt.")
+          else notify("Parser rebuild failed: " .. tostring(why) .. " — :Longhand sync retries.", vim.log.levels.WARN) end
+        end)
+      end, 800)
     end,
   })
-  local o = { buffer = buf, nowait = true }
-  map("n", "<Space>", toggle, o)
-  map("n", "a", function() set_all(true) end, o)
-  map("n", "n", function() set_all(false) end, o)
-  map("n", "q", "<cmd>close<CR>", o)
-  map("n", "<Esc>", "<cmd>close<CR>", o)
-  map("n", "<CR>", function()
-    local chosen = {}
-    for i, it in ipairs(items) do if on[i] then chosen[#chosen + 1] = it end end
-    if #chosen == 0 then return notify("Nothing ticked: Space ticks an item, a ticks all.", vim.log.levels.WARN) end
-    vim.api.nvim_win_close(win, true)
-    apply_updates(chosen, "selected")
-  end, o)
-end
 
--- cmd.args is the whole argument text ("" when none was given).
-sub("update-unsafe", function(cmd)
-  if LC.lexists(FILE.candidate) then
-    return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
-  end
-  local arg = cmd.args ~= "" and cmd.args or nil
-  if arg and arg ~= "--all" then
-    -- One Neovim release, nothing else.
-    local ok, err = pcall(function()
-      local tags = release_tags()
-      if not vim.tbl_contains(tags, arg) then LC.fail(arg .. " is not a Neovim release of v0.12.0 or later") end
-      local cur, new = LC.parse_tag(LOCK.neovim), LC.parse_tag(arg)
-      if cur and (cur[1] ~= new[1] or cur[2] ~= new[2]) and not LC.ask(
-        ("The LOCK's plugins were proven on Neovim %s. Switch to %s anyway?\n(:Longhand switch goes back to a proven generation.)")
-          :format(LOCK.neovim, arg), false) then
-        return
+  -- :Longhand sync — make the plugins match the LOCK, fetch the command-line tools,
+  -- and rebuild parsers left for the Neovim now in place.
+  -- The installer and every switch run it under the new Neovim, headless.
+  sub("sync", function()
+    local ok_lazy, manage = pcall(require, "lazy.manage")
+    if ok_lazy then
+      notify("Plugins: installing what is missing …")
+      -- lazy rewrites its lockfile from the checkouts after every operation, so
+      -- hand it the LOCK afresh before each step rather than trusting the file.
+      local lock = require("lazy.manage.lock")
+      -- lazy.manage (install / restore / clean) and lazy.manage.lock are
+      -- lazy.nvim internals, the same code its :Lazy commands run. lock.lock is
+      -- its in-memory copy of the lockfile; _loaded = true stops it re-reading.
+      local function from_lock()
+        LC.json_write(FILE.lockfile, LOCK.plugins)
+        lock.lock, lock._loaded = vim.deepcopy(LOCK.plugins), true
       end
-      apply_updates({ { kind = "neovim", name = "Neovim", tag = arg } }, "neovim")
+      from_lock()
+      manage.install({ wait = true, show = false, lockfile = true })
+      manage.clean({ wait = true, show = false })
+      -- Only plugins not already at the LOCK's commit are restored: :Lazy
+      -- restore fetches every plugin it is given, even one already in place.
+      -- What is checked out comes from git itself; a plugin not installed
+      -- (no longer declared, so just cleaned) is skipped.
+      local moved = {}
+      for name, want in pairs(LOCK.plugins) do
+        local dir = joinpath(DIR.data, "lazy", name)
+        if want.commit and uv.fs_stat(dir) then
+          local head = git_lines(dir, { "rev-parse", "HEAD" })
+          if not (head and head[1] == want.commit) then moved[#moved + 1] = name end
+        end
+      end
+      table.sort(moved)
+      if #moved > 0 then
+        notify(("Plugins: checking out the LOCK's commit for %s"):format(table.concat(moved, ", ")))
+        from_lock()
+        -- require("lazy").restore = :Lazy restore [plugins]: only the plugins named.
+        require("lazy").restore({ plugins = moved, wait = true, show = false })
+      end
+      Plugins.pin_lazy_self()
+      pcall(lock.update)   -- the lockfile now records exactly what is checked out
+    end
+    -- The command-line tools the editor relies on everywhere: fzf (every
+    -- fuzzy-finder key), ripgrep and fd. Fetched here, so they are present the
+    -- first time the editor opens, not a few seconds after.
+    notify("Command-line tools: " .. table.concat(vim.tbl_keys(Provision.PORTABLE), ", "))
+    for name in pairs(Provision.PORTABLE) do
+      Provision.ensure_portable(name, function(ok, why)
+        if not ok then notify("Tool " .. name .. ": " .. tostring(why), vim.log.levels.WARN) end
+      end)
+    end
+    wait_until_idle()
+    if (LC.json_read(FILE.pending) or {}).parsers then
+      rebuild_parsers(function(ok, why)
+        if ok then clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
+      end)
+      wait_until_idle()
+    end
+    notify("Sync finished.")
+  end, { desc = "Bring plugins in line with the LOCK; fetch rg, fd and fzf; rebuild pending parsers" })
+
+  -- Switch the live generation, then sync it in a window you can watch.
+  local function go_to_generation(name, action)
+    local ok, err = pcall(LC.switch, name)
+    if not ok then return notify(action .. " failed: " .. tostring(err), vim.log.levels.ERROR) end
+    LC.history(action, name)
+    -- A new process: the Neovim and init.lua just switched to, run headless.
+    -- "+cmd" runs an Ex command after start-up; "+qa" quits when it is done.
+    local sync = { LC.current_exe(), "--headless", "+Longhand sync", "+qa" }
+    local function done(code)
+      notify(("Now on generation %s%s. Restart Neovim to use it."):format(name,
+        code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)"))
+    end
+    if HEADLESS then return done(vim.system(sync):wait().code) end
+    Provision.float_term(sync, action .. " → " .. name, done)
+  end
+
+  -- :Longhand update-unsafe [--all | vX.Y.Z] — try upstream's newest as a candidate.
+  --   (no argument)  check what is newer, then choose in a checklist
+  --   --all          take everything newer, without asking
+  --   vX.Y.Z         change only Neovim, to that release
+  -- "Unsafe": these versions come straight from each project and nobody has
+  -- proven them together, unlike a release of Longhand (:Longhand update, below).
+  -- Whatever is taken becomes a candidate: restart, try it (:Longhand diff shows
+  -- what changed), then :Longhand pin keeps it or :Longhand rollback drops it.
+  local tag_cache
+  local function release_tags()
+    tag_cache = tag_cache or LC.release_tags()
+    return tag_cache
+  end
+
+  -- Plugins `name` depends on, directly or not, as declared in its spec
+  -- (lazy.nvim keeps `dependencies` as a list of plugin names).
+  local function plugin_deps(name, out)
+    out = out or {}
+    local ok, cfg = pcall(require, "lazy.core.config")
+    local p = ok and cfg.plugins[name]
+    for _, dep in ipairs(p and p.dependencies or {}) do
+      if not out[dep] then out[dep] = true; plugin_deps(dep, out) end
+    end
+    return out
+  end
+
+  -- Find everything newer, without changing anything, and call back with a
+  -- list of items: { kind = "neovim" | "plugin", name, detail, … }.
+  -- Plugins: lazy.nvim's check fetches each repository and records in
+  -- plugin._.updates where an update would move it (from/to commits).
+  local function check_updates(cb)
+    local items, problems = {}, {}
+    local newest = release_tags()[#release_tags()]
+    local cur, new = LC.parse_tag(LOCK.neovim), newest and LC.parse_tag(newest)
+    if new and cur and (new[1] > cur[1] or (new[1] == cur[1] and (new[2] > cur[2] or (new[2] == cur[2] and new[3] > cur[3])))) then
+      local minor = new[1] ~= cur[1] or new[2] ~= cur[2]
+      items[#items + 1] = { kind = "neovim", name = "Neovim", tag = newest,
+        detail = ("%s → %s%s"):format(LOCK.neovim, newest, minor and "   (new minor version: plugins not yet proven on it)" or "") }
+    end
+    local jobs = {}
+    jobs[#jobs + 1] = function(done)
+      local ok_lazy, manage = pcall(require, "lazy.manage")
+      if not ok_lazy then return done(false, "lazy.nvim is not available") end
+      manage.check({ show = false }):wait(Provision.main(function()
+        local cfg = require("lazy.core.config")
+        local names = vim.tbl_keys(cfg.plugins)
+        table.sort(names)
+        for _, name in ipairs(names) do
+          local p = cfg.plugins[name]
+          local up = p._.updates
+          if up and up.from and up.to and up.from.commit ~= up.to.commit then
+            local n = git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
+            n = n and tonumber(n[1])
+            items[#items + 1] = { kind = "plugin", name = name,
+              detail = n and ("%d new commit%s"):format(n, n == 1 and "" or "s") or "new commits" }
+          end
+        end
+        done(true)
+      end))
+    end
+    Provision.all(jobs, function(results)
+      for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
+      -- Neovim first, then plugins sorted by name.
+      local order = { neovim = 1, plugin = 2 }
+      table.sort(items, function(a, b)
+        if a.kind ~= b.kind then return order[a.kind] < order[b.kind] end
+        return a.name < b.name
+      end)
+      cb(items, problems)
+    end)
+  end
+
+  -- Make the chosen items a candidate: the Neovim build (if chosen) goes in
+  -- place, then the chosen plugins are updated. Parsers follow
+  -- nvim-treesitter, whose plugin decides their versions.
+  local function apply_updates(chosen, scope)
+    local ok, err = pcall(function()
+      local base = LC.gen_current() or LC.fail("no generation stored yet; :Longhand pin first")
+      local tag, plugins, parsers = LOCK.neovim, {}, false
+      for _, it in ipairs(chosen) do
+        if it.kind == "neovim" then tag = it.tag
+        else
+          plugins[#plugins + 1] = it.name
+          if it.name == "nvim-treesitter" then parsers = true end
+        end
+      end
+      if tag ~= LC.current_tag() then
+        LC.fetch_neovim(tag)
+        LC.set_current(tag)
+        local p = LC.json_read(FILE.pending) or {}
+        p.parsers = true   -- parsers are compiled against one Neovim
+        LC.json_write(FILE.pending, p)
+      end
+      LC.json_write(FILE.candidate, { base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
+      local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
+      LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
+
+      local jobs = {}
+      if #plugins > 0 then
+        jobs[#jobs + 1] = function(cb)
+          -- show = false: no :Lazy window; only the named plugins are updated.
+          require("lazy.manage").update({ show = false, plugins = plugins }):wait(function() cb(true) end)
+        end
+      end
+      local ok_ts, nts = pcall(require, "nvim-treesitter")
+      if parsers and ok_ts and #nts.get_installed("parsers") > 0 then
+        jobs[#jobs + 1] = function(cb)
+          local saved_cache = vim.env.XDG_CACHE_HOME
+          vim.env.XDG_CACHE_HOME = DIR.xdg
+          -- nvim-treesitter's update returns a task; :await(cb) calls back when
+          -- it ends (err is nil on success).
+          nts.update():await(Provision.main(function(e)
+            vim.env.XDG_CACHE_HOME = saved_cache
+            cb(not e, e and ("parsers: " .. tostring(e)) or nil)
+          end))
+        end
+      end
+      notify(("Updating %d item(s) …"):format(#chosen))
+      Provision.busy("update", true)
+      Provision.all(jobs, function(results)
+        Provision.busy("update", false)
+        local problems = {}
+        for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
+        -- One line (a longer message brings up "Press ENTER").
+        notify(#problems == 0 and "Candidate ready. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."
+          or ("Candidate ready with problems: %s"):format(table.concat(problems, "; ")),
+          #problems == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
+      end)
     end)
     if not ok then notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
-    return
-  end
-  if not LC.gen_current() then return notify("No generation stored yet; :Longhand pin first.", vim.log.levels.ERROR) end
-  notify("Checking for updates …")
-  busy("update", true)
-  local ok, err = pcall(check_updates, function(items, problems)
-    busy("update", false)
-    -- The check is over: clear its "Checking for updates …" line. A message
-    -- stays on the command line until another replaces it, and the checklist
-    -- window does not. Scheduled, so it runs after notify's own scheduled
-    -- output; warnings below are scheduled later still, so they stay visible.
-    vim.schedule(function() vim.cmd.echo('""') end)
-    if #problems > 0 then notify("Some checks failed: " .. table.concat(problems, "; "), vim.log.levels.WARN) end
-    if #items == 0 then return notify("Everything is up to date.") end
-    if arg == "--all" then return apply_updates(items, "all") end
-    if HEADLESS then
-      -- No window to choose in: list what is newer, and how to take it.
-      for _, it in ipairs(items) do print(("  %-28s %s"):format(it.name, it.detail)) end
-      return print(":Longhand update-unsafe --all takes all of these.")
-    end
-    choose_updates(items)
-  end)
-  if not ok then busy("update", false); notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
-end, {
-  nargs = "?", usage = "[--all | vX.Y.Z]",
-  desc = "Try upstream's newest Neovim and plugins (unproven) as a candidate: choose, --all, or one Neovim version",
-  -- <Tab> offers only --all: the Neovim releases need the network, and
-  -- completion would freeze the editor while asking for them.
-  complete = function() return { "--all" } end,
-})
-
--- :Longhand update [vX.Y.Z] — move to a published release of Longhand (the newest,
--- or the one named) as a candidate. A release is one init.lua whose Neovim
--- and plugins were proven together; your own changes to init.lua are
--- merged into it. If they cannot be, you are asked before the release
--- replaces them. Then: restart, try it, :Longhand diff, and :Longhand pin or
--- :Longhand rollback, as with any candidate.
--- The work is the terminal command `init.lua update` (LC.update, section 3),
--- run by Longhand's own Neovim in a floating terminal: it reaches the
--- network, and there the editor never freezes, every step is shown, Ctrl+C
--- undoes everything, and the last lines (an error included) stay until a
--- key is pressed. The command line gets one line at the end. There is no
--- <Tab> completion: the list of releases needs the network, and completion
--- would freeze the editor while asking for it; the window lists them.
-sub("update", function(cmd)
-  local state, why = generation_state()
-  if state == "candidate" then
-    return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
-  elseif state ~= "pinned" then
-    -- The merge starts from a pinned state, so that :Longhand rollback can return
-    -- to exactly what is running now.
-    return notify(("Unpinned changes (%s): :Longhand pin or :Longhand rollback first."):format(table.concat(why, "; ")), vim.log.levels.WARN)
-  end
-  local args = { LC.current_exe(), "-l", FILE.init, "update" }
-  if cmd.args ~= "" then args[#args + 1] = cmd.args end
-  local function done(code)
-    local cand = LC.json_read(FILE.candidate)
-    if code == 0 and cand and cand.scope == "release" then
-      notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
-    elseif code == 0 then
-      notify("Longhand update: nothing changed (its window says why; q closes it).")
-    else
-      notify("Longhand update failed: its window says why (q closes it).", vim.log.levels.WARN)
-    end
-  end
-  if HEADLESS then
-    local r = vim.system(args, { text = true }):wait()
-    io.stdout:write(r.stdout or "", r.stderr or "")
-    return done(r.code)
-  end
-  float_term(args, "Longhand update", done)
-end, { nargs = "?", usage = "[vX.Y.Z]", desc = "Move to a published release of Longhand (newest, or vX.Y.Z) as a candidate" })
-
--- :Longhand pin — the live state is proven: write it into init.lua and store it.
-sub("pin", function()
-  local cand = LC.json_read(FILE.candidate)
-  if cand and cand.new and LC.running_tag() ~= cand.new then
-    return notify(("Restart Neovim first: the candidate (%s) is not the one running."):format(cand.new), vim.log.levels.WARN)
-  end
-  -- A release candidate replaced init.lua itself; this session must be one
-  -- started from that file (its LOCK.release), or it would pin old specs.
-  if cand and cand.scope == "release" and LOCK.release ~= cand.to then
-    return notify(("Restart Neovim first: release %s is in place but not yet running."):format(cand.to), vim.log.levels.WARN)
-  end
-  local state = generation_state()
-  if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
-  local ok, err = pcall(function()
-    local lk = live_lock()
-    local file = LC.read_file(FILE.init)
-    -- The release this file is based on does not change by pinning.
-    lk.release = (LC.lock_from_text(file) or {}).release
-    local text = LC.lock_replace(file, lk)
-    LC.write_atomic(FILE.init, text)
-    local name = LC.gen_add(text)
-    os.remove(FILE.candidate)
-    LC.prune_builds({ [lk.neovim] = true })
-    -- Directories of plugins no longer declared (a deleted spec, debug = false)
-    -- are not part of what was just pinned: remove them now, as :Longhand sync
-    -- would, or the state would still read "unpinned" right after this pin.
-    if undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
-    LC.history("pin", name)
-    LOCK = lk   -- this session now agrees with the file
-    notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
-  end)
-  if not ok then notify("Pin failed: " .. tostring(err), vim.log.levels.ERROR) end
-end, { desc = "Record the live state as a new generation" })
-
--- :Longhand rollback — drop the candidate (or unpinned changes): back to the
--- generation in effect.
-sub("rollback", function()
-  local cand = LC.json_read(FILE.candidate)
-  local target = cand and cand.base or LC.gen_current()
-  if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
-  if not cand and generation_state() == "pinned" then
-    return notify("Nothing to roll back: the live state is generation " .. target .. ".")
-  end
-  go_to_generation(target, "rollback")
-end, { desc = "Return to the generation in effect" })
-
--- :Longhand switch <generation> — move to any stored (proven) generation.
-sub("switch", function(cmd)
-  local name = cmd.args
-  if not vim.tbl_contains(LC.gen_list(), name) then
-    return notify("No such generation: " .. name .. " (Tab lists them)", vim.log.levels.WARN)
-  end
-  go_to_generation(name, "switch")
-end, {
-  nargs = 1, usage = "<generation>", desc = "Switch to a stored generation",   -- exactly one argument
-  complete = function() return vim.fn.reverse(LC.gen_list()) end,
-})
-
--- :Longhand export [dir] [--history] — hand the generation in effect to another
--- machine. Only pinned states leave: candidates and unpinned edits never do.
-sub("export", function(cmd)
-  local with_history, dir = false, nil
-  for _, a in ipairs(cmd.fargs) do
-    if a == "--history" then with_history = true else dir = a end
-  end
-  dir = vim.fs.normalize(vim.fn.fnamemodify(dir or vim.fn.getcwd(), ":p"))
-  local gen = LC.gen_current()
-  if not gen then return notify("Nothing pinned yet: run :Longhand pin first.", vim.log.levels.WARN) end
-  local state, why = generation_state()
-  if state ~= "pinned" then
-    notify(("The live state is %s (%s). Exporting the pinned generation %s; :Longhand pin first to include the changes.")
-      :format(state, table.concat(why, "; "), gen), vim.log.levels.WARN)
-  end
-  local dest = joinpath(dir, "init.lua")
-  local existing = LC.read_file(dest)
-  if existing and LC.norm(existing) ~= LC.gen_text(gen) and not LC.ask(dest .. " exists. Overwrite it?", false) then return end
-  LC.write_file(dest, LC.gen_text(gen))
-  if with_history then
-    for _, name in ipairs(LC.gen_list()) do LC.write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
-  end
-  -- The bootstrap scripts kept at install time go along, so the other
-  -- machine needs no Neovim beforehand.
-  local scripts = {}
-  for _, name in ipairs(LC.SCRIPTS) do
-    local text = LC.read_file(joinpath(DIR.boot, name))
-    if text then LC.write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
-  end
-  LC.history("export", gen .. " → " .. dir)
-  local how = #scripts > 0 and ("sh %s (Windows: install.ps1)"):format(joinpath(dir, "install.sh"))
-    or ("nvim -l %s install"):format(dest)
-  notify(("Exported generation %s to %s%s. On the other machine: %s"):format(
-    gen, dest, with_history and " (with history)" or "", how))
-end, { nargs = "*", complete = "dir", usage = "[directory]", desc = "Export the generation in effect" })
-
--- ---------------------------------------------------------------------------
--- 14b. :Longhand add owner/repo — declare a new plugin without hand-editing
--- ---------------------------------------------------------------------------
--- Step by step:
---   1. checks the name, and that the plugin is not declared already;
---   2. asks git whether the repository exists (in the background, so the
---      editor stays usable while the network answers);
---   3. writes a spec between the @@PLUGINS markers in init.lua (section 12);
---   4. installs it with a separate headless Neovim, because lazy.nvim reads
---      its specs once at start-up and cannot add one to a running session;
---   5. opens init.lua at the new spec, so you can configure it there.
--- The plugin is NOT locked yet: try it after a restart, then :Longhand pin records
--- its commit in the LOCK (or :Longhand rollback removes it again). Removing a plugin
--- needs no command: delete its spec, restart, and :Longhand pin.
-local PLUGINS_END = "-- @@PLUGINS END"
-
--- "owner/repo" or a git URL  →  spec source, lazy's plugin name, URL for git.
-local function plugin_source(arg)
-  local gh = arg:match("^https?://github%.com/([%w._-]+/[%w._-]+)")   -- a GitHub page URL
-  local short = gh or arg:match("^([%w._-]+/[%w._-]+)$")
-  if short then
-    short = short:gsub("%.git$", "")
-    -- lazy.nvim names a plugin after the last part of its source.
-    return ('"%s"'):format(short), short:match("[^/]+$"), SETTINGS.github .. "/" .. short .. ".git"
-  end
-  if arg:match("^%a[%w+.-]*://") or arg:match("^git@") then   -- any other git URL
-    local name = arg:gsub("/+$", ""):match("[^/:]+$"):gsub("%.git$", "")
-    return ('url = "%s"'):format(arg), name, arg
-  end
-end
-
--- Run a command; call back on the main loop. vim.system(cmd, opts, on_exit)
--- returns at once and calls on_exit later from libuv's "fast" context, where
--- most of the API is off limits, so vim.schedule_wrap moves the callback onto
--- the main loop. Headless runs (scripts, tests) have no loop turning after the
--- command line is done, so there we simply wait.
-local function run_then(cmd, opts, cb)
-  if HEADLESS then return cb(vim.system(cmd, opts):wait()) end
-  vim.system(cmd, opts, vim.schedule_wrap(cb))
-end
-
-local function add_plugin(arg)
-  local source, name, url = plugin_source(arg)
-  if not source then
-    return notify("Usage: :Longhand add owner/repo   (or a git URL)", vim.log.levels.WARN)
-  end
-  local ok_cfg, cfg = pcall(require, "lazy.core.config")
-  if ok_cfg and (cfg.plugins[name] or cfg.spec.disabled[name]) then
-    return notify(name .. " is already declared in init.lua.", vim.log.levels.WARN)
-  end
-  -- Never overwrite edits you have not saved: bufnr(path) is -1 when the file
-  -- is not open; vim.bo[buf].modified is the buffer's 'modified' flag.
-  local buf = vim.fn.bufnr(FILE.init)
-  if buf ~= -1 and vim.bo[buf].modified then
-    return notify("init.lua has unsaved changes in a buffer: write or discard them first.", vim.log.levels.WARN)
-  end
-  local text = LC.read_file(FILE.init) or ""
-  local at = text:find("\n%s*" .. vim.pesc(PLUGINS_END))   -- vim.pesc escapes Lua pattern characters
-  if not at then
-    return notify("init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand.", vim.log.levels.ERROR)
   end
 
-  notify("Checking " .. url .. " …")
-  -- ls-remote asks the server for its refs without cloning. GIT_TERMINAL_PROMPT=0:
-  -- a private or mistyped repository fails at once instead of asking for a password.
-  run_then({ "git", "ls-remote", "--exit-code", url, "HEAD" },
-    { text = true, timeout = 30000, env = { GIT_TERMINAL_PROMPT = "0" } }, function(r)
-    if r.code ~= 0 then
-      return notify(("%s is not a reachable git repository: %s"):format(url, vim.trim(r.stderr or "")), vim.log.levels.ERROR)
-    end
-    local spec = {
-      "",
-      ("  -- %s — added by :Longhand add on %s. Try it, then :Longhand pin locks its commit."):format(arg, os.date("%Y-%m-%d")),
-      "  {",
-      ("    %s,"):format(source),
-      "    -- Most Lua plugins need their setup() called: uncomment opts (lazy.nvim",
-      "    -- then calls require(\"<main module>\").setup(opts)). Options: its README,",
-      ("    -- or :help %s once installed."):format((name:gsub("%.n?vim$", ""):gsub("^n?vim%-", ""))),
-      "    -- opts = {},",
-      "  },",
-    }
-    -- Insert before the line holding the end marker (at points at its newline).
-    local new = text:sub(1, at) .. table.concat(spec, "\n"):sub(2) .. "\n" .. text:sub(at + 1)
-    LC.write_atomic(FILE.init, new)
-    -- Line of the new spec's "{", for the cursor: count the newlines before it.
-    local line = select(2, text:sub(1, at):gsub("\n", "")) + 2
-    LC.history("add", name)
+  -- The checklist: one line per item, nothing ticked at first. Ticking a plugin
+  -- also ticks the plugins it depends on that have updates too (not the other
+  -- way round); a dependency of a ticked plugin says so, even if unticked.
+  local function choose_updates(items)
+    local on = {}
+    local index = {}   -- plugin name -> item number
+    for i, it in ipairs(items) do if it.kind == "plugin" then index[it.name] = i end end
+    local head = { "Space ticks · a all · n none · Enter updates the ticked items · q cancels", "" }
+    local namew = 0
+    for _, it in ipairs(items) do namew = math.max(namew, #it.name) end
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[buf].bufhidden = "wipe"
 
-    -- A fresh headless Neovim reads the new spec; "Lazy! install" (! = wait
-    -- until done) clones what is missing. v:progpath is this Neovim's binary.
-    local cmd = { vim.v.progpath, "--headless", "+Lazy! install", "+qa" }
-    local origin = vim.api.nvim_get_current_win()   -- init.lua opens here, not in the float
-    local function done(code)
-      if code ~= 0 then
-        return notify("Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN)
+    local function render()
+      local needed_by = {}   -- dependency -> the ticked plugin needing it
+      for i, it in ipairs(items) do
+        if on[i] and it.kind == "plugin" then
+          for dep in pairs(plugin_deps(it.name)) do needed_by[dep] = needed_by[dep] or it.name end
+        end
       end
-      if not HEADLESS and vim.api.nvim_win_is_valid(origin) then
-        -- bang = true: reload from disk (the buffer, if open, has no unsaved
-        -- changes: checked above), then put the cursor on the new spec.
-        vim.api.nvim_win_call(origin, function()
-          vim.cmd.edit({ args = { vim.fn.fnameescape(FILE.init) }, bang = true })
-          pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
-        end)
+      local lines = vim.list_extend({}, head)
+      for i, it in ipairs(items) do
+        local note = it.kind == "plugin" and needed_by[it.name] and ("   (needed by " .. needed_by[it.name] .. ")") or ""
+        -- ✓ rather than √: √ is "ambiguous width" in Unicode, drawn two cells
+        -- wide by many CJK terminals while Neovim counts one.
+        lines[#lines + 1] = ("%s %-" .. namew .. "s   %s%s"):format(on[i] and "[✓]" or "[ ]", it.name, it.detail, note)
       end
-      notify(("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name))
+      vim.bo[buf].modifiable = true
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.bo[buf].modifiable = false
     end
-    if HEADLESS then return done(vim.system(cmd):wait().code) end
-    float_term(cmd, "Longhand add → " .. name, done)
-  end)
-end
 
-sub("add", function(cmd) add_plugin(cmd.args) end, {
-  nargs = 1, usage = "owner/repo | <git URL>", desc = "Declare and install a new plugin (owner/repo or a git URL)",
-})
+    local function current() return vim.api.nvim_win_get_cursor(0)[1] - #head end
+    local function toggle()
+      local i = current()
+      if not items[i] then return end
+      on[i] = not on[i]
+      if on[i] and items[i].kind == "plugin" then
+        for dep in pairs(plugin_deps(items[i].name)) do
+          if index[dep] then on[index[dep]] = true end
+        end
+      end
+      render()
+    end
+    local function set_all(v) for i in ipairs(items) do on[i] = v end; render() end
 
--- :Longhand compare — the file on disk beside the buffer, in diff mode (6).
-sub("compare", function() compare_disk() end,
-  { desc = "Compare this buffer with the file on disk (again: close)" })
-
--- :Longhand agent — choose the agent <leader>aa runs outside tmux (11a).
-sub("agent", function()
-  if not choose_agent then
-    return notify("The agent keys are off (agent = false in SETTINGS).", vim.log.levels.INFO)
+    render()
+    local w = math.min(vim.o.columns - 4, math.max(78, namew + 60))
+    local h = math.min(vim.o.lines - 4, #items + #head)
+    local win = vim.api.nvim_open_win(buf, true, {
+      relative = "editor", width = w, height = h, border = "rounded",
+      row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
+      title = " Longhand update-unsafe ", title_pos = "center",
+    })
+    -- No inherited line numbers; one line per item (no wrapping), the current
+    -- one highlighted.
+    vim.wo[win].number, vim.wo[win].relativenumber = false, false
+    vim.wo[win].wrap, vim.wo[win].cursorline = false, true
+    -- The cursor stays inside the brackets of an item line: column 1 (0-based)
+    -- of the lines below the header. Any move (j/k, gg/G, a mouse click) is
+    -- put back there.
+    vim.api.nvim_win_set_cursor(win, { #head + 1, 1 })
+    vim.api.nvim_create_autocmd("CursorMoved", {
+      buffer = buf,
+      callback = function()
+        local row = vim.api.nvim_win_get_cursor(0)[1]
+        row = math.max(#head + 1, math.min(row, #head + #items))
+        vim.api.nvim_win_set_cursor(0, { row, 1 })
+      end,
+    })
+    local o = { buffer = buf, nowait = true }
+    Keymaps.map("n", "<Space>", toggle, o)
+    Keymaps.map("n", "a", function() set_all(true) end, o)
+    Keymaps.map("n", "n", function() set_all(false) end, o)
+    Keymaps.map("n", "q", "<cmd>close<CR>", o)
+    Keymaps.map("n", "<Esc>", "<cmd>close<CR>", o)
+    Keymaps.map("n", "<CR>", function()
+      local chosen = {}
+      for i, it in ipairs(items) do if on[i] then chosen[#chosen + 1] = it end end
+      if #chosen == 0 then return notify("Nothing ticked: Space ticks an item, a ticks all.", vim.log.levels.WARN) end
+      vim.api.nvim_win_close(win, true)
+      apply_updates(chosen, "selected")
+    end, o)
   end
-  choose_agent()
-end, { desc = "Choose the AI agent " .. keytext("agent.terminal") .. " runs outside tmux" })
 
--- ---------------------------------------------------------------------------
--- 14c. :Longhand doctor — what is present, where it came from, and what is missing
--- ---------------------------------------------------------------------------
-local function source_of(bin)
-  local path = vim.fn.exepath(bin)
-  if path == "" then return nil end
-  path = vim.fs.normalize(path)
-  if path:find(vim.fs.normalize(joinpath(DIR.data, "mason")), 1, true) then return "mason" end
-  if path:find(vim.fs.normalize(DIR.home), 1, true) then return "sandbox" end
-  return "system"
-end
-
--- Show a report (a list of lines) in a centred floating window; q closes it.
--- Without a UI (--headless) the lines are printed instead.
-local function show_report(title, L)
-  if HEADLESS then print(table.concat(L, "\n")); return end
-  -- A scratch buffer (not listed, never saved); bufhidden = "wipe" deletes it
-  -- as soon as its window closes.
-  local buf = vim.api.nvim_create_buf(false, true)
-  -- An entry may hold several lines (a tool's error output, say), but a
-  -- buffer line cannot hold a line break: split them, and drop a final one.
-  local lines = {}
-  for _, entry in ipairs(L) do
-    vim.list_extend(lines, vim.split((entry:gsub("\r?\n$", "")), "\r?\n"))
-  end
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].bufhidden = "wipe"
-  local w = math.min(vim.o.columns - 4, 120)
-  local h = math.min(vim.o.lines - 4, #lines)
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor", width = w, height = h, border = "rounded",
-    row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
-    title = " " .. title .. " ", title_pos = "center",
+  -- cmd.args is the whole argument text ("" when none was given).
+  sub("update-unsafe", function(cmd)
+    if LC.lexists(FILE.candidate) then
+      return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
+    end
+    local arg = cmd.args ~= "" and cmd.args or nil
+    if arg and arg ~= "--all" then
+      -- One Neovim release, nothing else.
+      local ok, err = pcall(function()
+        local tags = release_tags()
+        if not vim.tbl_contains(tags, arg) then LC.fail(arg .. " is not a Neovim release of v0.12.0 or later") end
+        local cur, new = LC.parse_tag(LOCK.neovim), LC.parse_tag(arg)
+        if cur and (cur[1] ~= new[1] or cur[2] ~= new[2]) and not LC.ask(
+          ("The LOCK's plugins were proven on Neovim %s. Switch to %s anyway?\n(:Longhand switch goes back to a proven generation.)")
+            :format(LOCK.neovim, arg), false) then
+          return
+        end
+        apply_updates({ { kind = "neovim", name = "Neovim", tag = arg } }, "neovim")
+      end)
+      if not ok then notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
+      return
+    end
+    if not LC.gen_current() then return notify("No generation stored yet; :Longhand pin first.", vim.log.levels.ERROR) end
+    notify("Checking for updates …")
+    Provision.busy("update", true)
+    local ok, err = pcall(check_updates, function(items, problems)
+      Provision.busy("update", false)
+      -- The check is over: clear its "Checking for updates …" line. A message
+      -- stays on the command line until another replaces it, and the checklist
+      -- window does not. Scheduled, so it runs after notify's own scheduled
+      -- output; warnings below are scheduled later still, so they stay visible.
+      vim.schedule(function() vim.cmd.echo('""') end)
+      if #problems > 0 then notify("Some checks failed: " .. table.concat(problems, "; "), vim.log.levels.WARN) end
+      if #items == 0 then return notify("Everything is up to date.") end
+      if arg == "--all" then return apply_updates(items, "all") end
+      if HEADLESS then
+        -- No window to choose in: list what is newer, and how to take it.
+        for _, it in ipairs(items) do print(("  %-28s %s"):format(it.name, it.detail)) end
+        return print(":Longhand update-unsafe --all takes all of these.")
+      end
+      choose_updates(items)
+    end)
+    if not ok then Provision.busy("update", false); notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
+  end, {
+    nargs = "?", usage = "[--all | vX.Y.Z]",
+    desc = "Try upstream's newest Neovim and plugins (unproven) as a candidate: choose, --all, or one Neovim version",
+    -- <Tab> offers only --all: the Neovim releases need the network, and
+    -- completion would freeze the editor while asking for them.
+    complete = function() return { "--all" } end,
   })
-  -- A floating window inherits the editor's line numbers; a report has none.
-  vim.wo[win].number, vim.wo[win].relativenumber = false, false
-  -- q closes the window; buffer = buf keeps this mapping inside it, nowait
-  -- answers at once even if longer mappings start with q.
-  map("n", "q", "<cmd>close<CR>", { buffer = buf, nowait = true })
-end
 
-sub("doctor", function()
-  local L = {}
-  local function add(s) L[#L + 1] = s end
-  local function mark(ok) return ok and "✓" or "✗" end
-  add(("Longhand %s doctor — Neovim %s · %s/%s · %s"):format(LOCK.release or "(no release)", LC.running_tag(), OS, ARCH, vim.v.progpath))
-  add("")
-  local state, why = generation_state()
-  add("Generation")
-  add(("  state      %s"):format(({ pinned = "pinned ✓", modified = "unpinned changes", candidate = "candidate" })[state]))
-  for _, w in ipairs(why) do add("             · " .. w) end
-  if state ~= "pinned" then add("             :Longhand diff lists the changes") end
-  add(("  in effect  %s   (%d stored; :Longhand switch lists them)"):format(LC.gen_current() or "none", #LC.gen_list()))
-  add(("  LOCK       Neovim %s · %d plugins · pinned %s"):format(
-    LOCK.neovim, vim.tbl_count(LOCK.plugins), LOCK.pinned ~= "" and LOCK.pinned or "never"))
-  local hist = read_records("history.tsv")
-  if #hist > 0 then
-    add("  history")
-    for i = math.max(1, #hist - 4), #hist do add(("    %s  %-8s %s"):format(hist[i][1], hist[i][2], hist[i][3] or "")) end
+  -- :Longhand update [vX.Y.Z] — move to a published release of Longhand (the newest,
+  -- or the one named) as a candidate. A release is one init.lua whose Neovim
+  -- and plugins were proven together; your own changes to init.lua are
+  -- merged into it. If they cannot be, you are asked before the release
+  -- replaces them. Then: restart, try it, :Longhand diff, and :Longhand pin or
+  -- :Longhand rollback, as with any candidate.
+  -- The work is the terminal command `init.lua update` (LC.update, section 3),
+  -- run by Longhand's own Neovim in a floating terminal: it reaches the
+  -- network, and there the editor never freezes, every step is shown, Ctrl+C
+  -- undoes everything, and the last lines (an error included) stay until a
+  -- key is pressed. The command line gets one line at the end. There is no
+  -- <Tab> completion: the list of releases needs the network, and completion
+  -- would freeze the editor while asking for it; the window lists them.
+  sub("update", function(cmd)
+    local state, why = generation_state()
+    if state == "candidate" then
+      return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
+    elseif state ~= "pinned" then
+      -- The merge starts from a pinned state, so that :Longhand rollback can return
+      -- to exactly what is running now.
+      return notify(("Unpinned changes (%s): :Longhand pin or :Longhand rollback first."):format(table.concat(why, "; ")), vim.log.levels.WARN)
+    end
+    local args = { LC.current_exe(), "-l", FILE.init, "update" }
+    if cmd.args ~= "" then args[#args + 1] = cmd.args end
+    local function done(code)
+      local cand = LC.json_read(FILE.candidate)
+      if code == 0 and cand and cand.scope == "release" then
+        notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
+      elseif code == 0 then
+        notify("Longhand update: nothing changed (its window says why; q closes it).")
+      else
+        notify("Longhand update failed: its window says why (q closes it).", vim.log.levels.WARN)
+      end
+    end
+    if HEADLESS then
+      local r = vim.system(args, { text = true }):wait()
+      io.stdout:write(r.stdout or "", r.stderr or "")
+      return done(r.code)
+    end
+    Provision.float_term(args, "Longhand update", done)
+  end, { nargs = "?", usage = "[vX.Y.Z]", desc = "Move to a published release of Longhand (newest, or vX.Y.Z) as a candidate" })
+
+  -- :Longhand pin — the live state is proven: write it into init.lua and store it.
+  sub("pin", function()
+    local cand = LC.json_read(FILE.candidate)
+    if cand and cand.new and LC.running_tag() ~= cand.new then
+      return notify(("Restart Neovim first: the candidate (%s) is not the one running."):format(cand.new), vim.log.levels.WARN)
+    end
+    -- A release candidate replaced init.lua itself; this session must be one
+    -- started from that file (its LOCK.release), or it would pin old specs.
+    if cand and cand.scope == "release" and LOCK.release ~= cand.to then
+      return notify(("Restart Neovim first: release %s is in place but not yet running."):format(cand.to), vim.log.levels.WARN)
+    end
+    local state = generation_state()
+    if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
+    local ok, err = pcall(function()
+      local lk = live_lock()
+      local file = LC.read_file(FILE.init)
+      -- The release this file is based on does not change by pinning.
+      lk.release = (LC.lock_from_text(file) or {}).release
+      local text = LC.lock_replace(file, lk)
+      LC.write_atomic(FILE.init, text)
+      local name = LC.gen_add(text)
+      os.remove(FILE.candidate)
+      LC.prune_builds({ [lk.neovim] = true })
+      -- Directories of plugins no longer declared (a deleted spec, debug = false)
+      -- are not part of what was just pinned: remove them now, as :Longhand sync
+      -- would, or the state would still read "unpinned" right after this pin.
+      if undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
+      LC.history("pin", name)
+      LOCK = lk   -- this session now agrees with the file
+      notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
+    end)
+    if not ok then notify("Pin failed: " .. tostring(err), vim.log.levels.ERROR) end
+  end, { desc = "Record the live state as a new generation" })
+
+  -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
+  -- generation in effect.
+  sub("rollback", function()
+    local cand = LC.json_read(FILE.candidate)
+    local target = cand and cand.base or LC.gen_current()
+    if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
+    if not cand and generation_state() == "pinned" then
+      return notify("Nothing to roll back: the live state is generation " .. target .. ".")
+    end
+    go_to_generation(target, "rollback")
+  end, { desc = "Return to the generation in effect" })
+
+  -- :Longhand switch <generation> — move to any stored (proven) generation.
+  sub("switch", function(cmd)
+    local name = cmd.args
+    if not vim.tbl_contains(LC.gen_list(), name) then
+      return notify("No such generation: " .. name .. " (Tab lists them)", vim.log.levels.WARN)
+    end
+    go_to_generation(name, "switch")
+  end, {
+    nargs = 1, usage = "<generation>", desc = "Switch to a stored generation",   -- exactly one argument
+    complete = function() return vim.fn.reverse(LC.gen_list()) end,
+  })
+
+  -- :Longhand export [dir] [--history] — hand the generation in effect to another
+  -- machine. Only pinned states leave: candidates and unpinned edits never do.
+  sub("export", function(cmd)
+    local with_history, dir = false, nil
+    for _, a in ipairs(cmd.fargs) do
+      if a == "--history" then with_history = true else dir = a end
+    end
+    dir = vim.fs.normalize(vim.fn.fnamemodify(dir or vim.fn.getcwd(), ":p"))
+    local gen = LC.gen_current()
+    if not gen then return notify("Nothing pinned yet: run :Longhand pin first.", vim.log.levels.WARN) end
+    local state, why = generation_state()
+    if state ~= "pinned" then
+      notify(("The live state is %s (%s). Exporting the pinned generation %s; :Longhand pin first to include the changes.")
+        :format(state, table.concat(why, "; "), gen), vim.log.levels.WARN)
+    end
+    local dest = joinpath(dir, "init.lua")
+    local existing = LC.read_file(dest)
+    if existing and LC.norm(existing) ~= LC.gen_text(gen) and not LC.ask(dest .. " exists. Overwrite it?", false) then return end
+    LC.write_file(dest, LC.gen_text(gen))
+    if with_history then
+      for _, name in ipairs(LC.gen_list()) do LC.write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
+    end
+    -- The bootstrap scripts kept at install time go along, so the other
+    -- machine needs no Neovim beforehand.
+    local scripts = {}
+    for _, name in ipairs(LC.SCRIPTS) do
+      local text = LC.read_file(joinpath(DIR.boot, name))
+      if text then LC.write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
+    end
+    LC.history("export", gen .. " → " .. dir)
+    local how = #scripts > 0 and ("sh %s (Windows: install.ps1)"):format(joinpath(dir, "install.sh"))
+      or ("nvim -l %s install"):format(dest)
+    notify(("Exported generation %s to %s%s. On the other machine: %s"):format(
+      gen, dest, with_history and " (with history)" or "", how))
+  end, { nargs = "*", complete = "dir", usage = "[directory]", desc = "Export the generation in effect" })
+
+  -- ---------------------------------------------------------------------------
+  -- 14b. :Longhand add owner/repo — declare a new plugin without hand-editing
+  -- ---------------------------------------------------------------------------
+  -- Step by step:
+  --   1. checks the name, and that the plugin is not declared already;
+  --   2. asks git whether the repository exists (in the background, so the
+  --      editor stays usable while the network answers);
+  --   3. writes a spec between the @@PLUGINS markers in init.lua (section 12);
+  --   4. installs it with a separate headless Neovim, because lazy.nvim reads
+  --      its specs once at start-up and cannot add one to a running session;
+  --   5. opens init.lua at the new spec, so you can configure it there.
+  -- The plugin is NOT locked yet: try it after a restart, then :Longhand pin records
+  -- its commit in the LOCK (or :Longhand rollback removes it again). Removing a plugin
+  -- needs no command: delete its spec, restart, and :Longhand pin.
+  local PLUGINS_END = "-- @@PLUGINS END"
+
+  -- "owner/repo" or a git URL  →  spec source, lazy's plugin name, URL for git.
+  local function plugin_source(arg)
+    local gh = arg:match("^https?://github%.com/([%w._-]+/[%w._-]+)")   -- a GitHub page URL
+    local short = gh or arg:match("^([%w._-]+/[%w._-]+)$")
+    if short then
+      short = short:gsub("%.git$", "")
+      -- lazy.nvim names a plugin after the last part of its source.
+      return ('"%s"'):format(short), short:match("[^/]+$"), SETTINGS.github .. "/" .. short .. ".git"
+    end
+    if arg:match("^%a[%w+.-]*://") or arg:match("^git@") then   -- any other git URL
+      local name = arg:gsub("/+$", ""):match("[^/:]+$"):gsub("%.git$", "")
+      return ('url = "%s"'):format(arg), name, arg
+    end
   end
-  add("")
-  -- Inside tmux, colours reach the terminal only as well as tmux passes them
-  -- on: without the RGB feature it reduces them to 256 (Solarized's
-  -- background turns grey). Without focus events Neovim cannot tell when
-  -- you come back to its pane, and the review view (<leader>gd) is not
-  -- refreshed then.
-  if vim.env.TMUX then
-    local function tmux(...)
-      local r = vim.system({ "tmux", ... }, { text = true, timeout = 2000 }):wait()
-      return r.code == 0 and vim.trim(r.stdout or "") or nil
+
+  -- Run a command; call back on the main loop. vim.system(cmd, opts, on_exit)
+  -- returns at once and calls on_exit later from libuv's "fast" context, where
+  -- most of the API is off limits, so vim.schedule_wrap moves the callback onto
+  -- the main loop. Headless runs (scripts, tests) have no loop turning after the
+  -- command line is done, so there we simply wait.
+  local function run_then(cmd, opts, cb)
+    if HEADLESS then return cb(vim.system(cmd, opts):wait()) end
+    vim.system(cmd, opts, vim.schedule_wrap(cb))
+  end
+
+  local function add_plugin(arg)
+    local source, name, url = plugin_source(arg)
+    if not source then
+      return notify("Usage: :Longhand add owner/repo   (or a git URL)", vim.log.levels.WARN)
     end
-    local features = tmux("display", "-p", "#{client_termfeatures}")
-    local focus = tmux("show", "-gv", "focus-events")
-    add("Terminal (tmux)")
-    if features and features:find("RGB", 1, true) then
-      add("  colours    24-bit ✓")
-    else
-      add("  colours    ✗ tmux reduces them to 256. Add to ~/.tmux.conf:")
-      add('               set -g default-terminal "tmux-256color"')
-      add('               set -as terminal-features ",*:RGB"')
-      add("             then restart tmux (tmux kill-server).")
+    local ok_cfg, cfg = pcall(require, "lazy.core.config")
+    if ok_cfg and (cfg.plugins[name] or cfg.spec.disabled[name]) then
+      return notify(name .. " is already declared in init.lua.", vim.log.levels.WARN)
     end
-    add(("  focus      %s"):format(focus == "on" and "focus events ✓"
-      or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(keytext("git.review"))))
+    -- Never overwrite edits you have not saved: bufnr(path) is -1 when the file
+    -- is not open; vim.bo[buf].modified is the buffer's 'modified' flag.
+    local buf = vim.fn.bufnr(FILE.init)
+    if buf ~= -1 and vim.bo[buf].modified then
+      return notify("init.lua has unsaved changes in a buffer: write or discard them first.", vim.log.levels.WARN)
+    end
+    local text = LC.read_file(FILE.init) or ""
+    local at = text:find("\n%s*" .. vim.pesc(PLUGINS_END))   -- vim.pesc escapes Lua pattern characters
+    if not at then
+      return notify("init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand.", vim.log.levels.ERROR)
+    end
+
+    notify("Checking " .. url .. " …")
+    -- ls-remote asks the server for its refs without cloning. GIT_TERMINAL_PROMPT=0:
+    -- a private or mistyped repository fails at once instead of asking for a password.
+    run_then({ "git", "ls-remote", "--exit-code", url, "HEAD" },
+      { text = true, timeout = 30000, env = { GIT_TERMINAL_PROMPT = "0" } }, function(r)
+      if r.code ~= 0 then
+        return notify(("%s is not a reachable git repository: %s"):format(url, vim.trim(r.stderr or "")), vim.log.levels.ERROR)
+      end
+      local spec = {
+        "",
+        ("  -- %s — added by :Longhand add on %s. Try it, then :Longhand pin locks its commit."):format(arg, os.date("%Y-%m-%d")),
+        "  {",
+        ("    %s,"):format(source),
+        "    -- Most Lua plugins need their setup() called: uncomment opts (lazy.nvim",
+        "    -- then calls require(\"<main module>\").setup(opts)). Options: its README,",
+        ("    -- or :help %s once installed."):format((name:gsub("%.n?vim$", ""):gsub("^n?vim%-", ""))),
+        "    -- opts = {},",
+        "  },",
+      }
+      -- Insert before the line holding the end marker (at points at its newline).
+      local new = text:sub(1, at) .. table.concat(spec, "\n"):sub(2) .. "\n" .. text:sub(at + 1)
+      LC.write_atomic(FILE.init, new)
+      -- Line of the new spec's "{", for the cursor: count the newlines before it.
+      local line = select(2, text:sub(1, at):gsub("\n", "")) + 2
+      LC.history("add", name)
+
+      -- A fresh headless Neovim reads the new spec; "Lazy! install" (! = wait
+      -- until done) clones what is missing. v:progpath is this Neovim's binary.
+      local cmd = { vim.v.progpath, "--headless", "+Lazy! install", "+qa" }
+      local origin = vim.api.nvim_get_current_win()   -- init.lua opens here, not in the float
+      local function done(code)
+        if code ~= 0 then
+          return notify("Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN)
+        end
+        if not HEADLESS and vim.api.nvim_win_is_valid(origin) then
+          -- bang = true: reload from disk (the buffer, if open, has no unsaved
+          -- changes: checked above), then put the cursor on the new spec.
+          vim.api.nvim_win_call(origin, function()
+            vim.cmd.edit({ args = { vim.fn.fnameescape(FILE.init) }, bang = true })
+            pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
+          end)
+        end
+        notify(("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name))
+      end
+      if HEADLESS then return done(vim.system(cmd):wait().code) end
+      Provision.float_term(cmd, "Longhand add → " .. name, done)
+    end)
+  end
+
+  sub("add", function(cmd) add_plugin(cmd.args) end, {
+    nargs = 1, usage = "owner/repo | <git URL>", desc = "Declare and install a new plugin (owner/repo or a git URL)",
+  })
+
+  -- :Longhand compare — the file on disk beside the buffer, in diff mode (6).
+  sub("compare", function() Habits.compare_disk() end,
+    { desc = "Compare this buffer with the file on disk (again: close)" })
+
+  -- :Longhand agent — choose the agent <leader>aa runs outside tmux (11a).
+  sub("agent", function()
+    if not Agent.choose_agent then
+      return notify("The agent keys are off (agent = false in SETTINGS).", vim.log.levels.INFO)
+    end
+    Agent.choose_agent()
+  end, { desc = "Choose the AI agent " .. Keys.keytext("agent.terminal") .. " runs outside tmux" })
+
+  -- ---------------------------------------------------------------------------
+  -- 14c. :Longhand doctor — what is present, where it came from, and what is missing
+  -- ---------------------------------------------------------------------------
+  local function source_of(bin)
+    local path = vim.fn.exepath(bin)
+    if path == "" then return nil end
+    path = vim.fs.normalize(path)
+    if path:find(vim.fs.normalize(joinpath(DIR.data, "mason")), 1, true) then return "mason" end
+    if path:find(vim.fs.normalize(DIR.home), 1, true) then return "sandbox" end
+    return "system"
+  end
+
+  -- Show a report (a list of lines) in a centred floating window; q closes it.
+  -- Without a UI (--headless) the lines are printed instead.
+  local function show_report(title, L)
+    if HEADLESS then print(table.concat(L, "\n")); return end
+    -- A scratch buffer (not listed, never saved); bufhidden = "wipe" deletes it
+    -- as soon as its window closes.
+    local buf = vim.api.nvim_create_buf(false, true)
+    -- An entry may hold several lines (a tool's error output, say), but a
+    -- buffer line cannot hold a line break: split them, and drop a final one.
+    local lines = {}
+    for _, entry in ipairs(L) do
+      vim.list_extend(lines, vim.split((entry:gsub("\r?\n$", "")), "\r?\n"))
+    end
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].bufhidden = "wipe"
+    local w = math.min(vim.o.columns - 4, 120)
+    local h = math.min(vim.o.lines - 4, #lines)
+    local win = vim.api.nvim_open_win(buf, true, {
+      relative = "editor", width = w, height = h, border = "rounded",
+      row = math.floor((vim.o.lines - h) / 2), col = math.floor((vim.o.columns - w) / 2),
+      title = " " .. title .. " ", title_pos = "center",
+    })
+    -- A floating window inherits the editor's line numbers; a report has none.
+    vim.wo[win].number, vim.wo[win].relativenumber = false, false
+    -- q closes the window; buffer = buf keeps this mapping inside it, nowait
+    -- answers at once even if longer mappings start with q.
+    Keymaps.map("n", "q", "<cmd>close<CR>", { buffer = buf, nowait = true })
+  end
+
+  sub("doctor", function()
+    local L = {}
+    local function add(s) L[#L + 1] = s end
+    local function mark(ok) return ok and "✓" or "✗" end
+    add(("Longhand %s doctor — Neovim %s · %s/%s · %s"):format(LOCK.release or "(no release)", LC.running_tag(), OS, ARCH, vim.v.progpath))
     add("")
-  end
-  -- Your keys (SETTINGS.keys) and what is wrong with them; shown only when
-  -- there is something to show.
-  if next(SETTINGS.keys) or #KEY_PROBLEMS > 0 then
-    add("Keys   (SETTINGS.keys)")
-    local ids = vim.tbl_keys(SETTINGS.keys)
+    local state, why = generation_state()
+    add("Generation")
+    add(("  state      %s"):format(({ pinned = "pinned ✓", modified = "unpinned changes", candidate = "candidate" })[state]))
+    for _, w in ipairs(why) do add("             · " .. w) end
+    if state ~= "pinned" then add("             :Longhand diff lists the changes") end
+    add(("  in effect  %s   (%d stored; :Longhand switch lists them)"):format(LC.gen_current() or "none", #LC.gen_list()))
+    add(("  LOCK       Neovim %s · %d plugins · pinned %s"):format(
+      LOCK.neovim, vim.tbl_count(LOCK.plugins), LOCK.pinned ~= "" and LOCK.pinned or "never"))
+    local hist = read_records("history.tsv")
+    if #hist > 0 then
+      add("  history")
+      for i = math.max(1, #hist - 4), #hist do add(("    %s  %-8s %s"):format(hist[i][1], hist[i][2], hist[i][3] or "")) end
+    end
+    add("")
+    -- Inside tmux, colours reach the terminal only as well as tmux passes them
+    -- on: without the RGB feature it reduces them to 256 (Solarized's
+    -- background turns grey). Without focus events Neovim cannot tell when
+    -- you come back to its pane, and the review view (<leader>gd) is not
+    -- refreshed then.
+    if vim.env.TMUX then
+      local function tmux(...)
+        local r = vim.system({ "tmux", ... }, { text = true, timeout = 2000 }):wait()
+        return r.code == 0 and vim.trim(r.stdout or "") or nil
+      end
+      local features = tmux("display", "-p", "#{client_termfeatures}")
+      local focus = tmux("show", "-gv", "focus-events")
+      add("Terminal (tmux)")
+      if features and features:find("RGB", 1, true) then
+        add("  colours    24-bit ✓")
+      else
+        add("  colours    ✗ tmux reduces them to 256. Add to ~/.tmux.conf:")
+        add('               set -g default-terminal "tmux-256color"')
+        add('               set -as terminal-features ",*:RGB"')
+        add("             then restart tmux (tmux kill-server).")
+      end
+      add(("  focus      %s"):format(focus == "on" and "focus events ✓"
+        or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(Keys.keytext("git.review"))))
+      add("")
+    end
+    -- Your keys (SETTINGS.keys) and what is wrong with them; shown only when
+    -- there is something to show.
+    if next(SETTINGS.keys) or #Keys.KEY_PROBLEMS > 0 then
+      add("Keys   (SETTINGS.keys)")
+      local ids = vim.tbl_keys(SETTINGS.keys)
+      table.sort(ids)
+      for _, id in ipairs(ids) do
+        if Keys.ACTION[id] then
+          local now = vim.tbl_map(Keys.typed, Keys.keys_of(id))
+          local was = vim.tbl_map(Keys.typed, Keys.as_list(Keys.ACTION[id][3]))
+          add(("  %-22s %s   (default %s)"):format(id, #now > 0 and table.concat(now, " ") or "no key",
+            table.concat(was, " ")))
+        end
+      end
+      for _, problem in ipairs(Keys.KEY_PROBLEMS) do add("  ! " .. problem) end
+      add("")
+    end
+    add("Where Longhand lives, and what it set aside")
+    for _, k in ipairs({ "config", "data", "state", "cache" }) do
+      local orig = DIR[k] .. "-orig"
+      local kept = (uv.fs_lstat(orig) ~= nil) and ("   previous: " .. orig) or ""
+      add(("  %-6s %s%s"):format(k, DIR[k], kept))
+    end
+    add(("  neovim %s"):format(LC.lexists(DIR.opt) and joinpath(DIR.opt, "current") or "(not installed by Longhand)"))
+    if uv.fs_stat(DIR.config .. "-orig") then add("  Your previous configuration runs with:  NVIM_APPNAME=nvim-orig nvim") end
+    add("  Stock Neovim without any configuration:  nvim --clean")
+    if uv.fs_stat(DIR.trash) then add("  State kept from an earlier uninstall: " .. DIR.trash) end
+    add("")
+    add("Core tools")
+    for _, key in ipairs({ "git", "curl", "cc", "unzip" }) do
+      local d = Provision.SYSDEPS[key]
+      local cmd = not d:ok() and Provision.sysdep_command(d)
+      add(("  %s %-10s %s"):format(mark(d:ok()), key, cmd and ("→ " .. cmd) or ""))
+    end
+    for _, b in ipairs({ "rg", "fd", "fzf", "tree-sitter" }) do
+      local s = source_of(b)
+      add(("  %s %-10s %s"):format(mark(s), b, s or "(fetched automatically when needed)"))
+    end
+    add("")
+    add("Runtimes")
+    local node = Provision.cmd_major_version({ "node", "--version" }, "^v(%d+)")
+    add(("  %s node       %s"):format(mark(node and node >= 18), node and ("v" .. node .. " · " .. source_of("node"))
+      or "(portable LTS fetched on first web/JS file)"))
+    local jhome = Provision.jdk_home_from(Provision.JDK_DIR)
+    local jsys = Provision.java_major("java")
+    add(("  %s jdk 21+    %s"):format(mark(jhome or (jsys or 0) >= 21),
+      jhome and ("sandbox · " .. jhome) or (jsys and ("system java " .. jsys) or "(portable JDK fetched on first .java)")))
+    local py = Provision.python_cmd()
+    add(("  %s python     %s"):format(mark(py), py or "not found — needed by Python, Java and clang-format tooling"))
+    for _, b in ipairs({ "go", "cargo", "php" }) do
+      add(("  %s %-10s %s"):format(mark(exe(b)), b, exe(b) and source_of(b) or "not found (only needed for that language)"))
+    end
+    add("")
+    -- Language tools are not pinned, so their installed versions are listed
+    -- here: what to report when a server or formatter misbehaves.
+    add("Languages   (tool: source, version)")
+    local ids = vim.tbl_keys(Languages.LANGS)
     table.sort(ids)
+    local have_ts = Provision.ts_installed()
+    local versions = installed_tools() or {}
     for _, id in ipairs(ids) do
-      if ACTION[id] then
-        local now = vim.tbl_map(typed, keys_of(id))
-        local was = vim.tbl_map(typed, as_list(ACTION[id][3]))
-        add(("  %-22s %s   (default %s)"):format(id, #now > 0 and table.concat(now, " ") or "no key",
-          table.concat(was, " ")))
+      local lang = Languages.LANGS[id]
+      local parts = {}
+      local ts_ok = true
+      for _, l in ipairs(lang.ts) do if not have_ts[l] then ts_ok = false end end
+      parts[#parts + 1] = "parser " .. mark(ts_ok)
+      for _, t in ipairs(lang.tools) do
+        local s = source_of(t.bin)
+        local v = s == "mason" and t.mason and versions[t.mason]
+        parts[#parts + 1] = ("%s %s%s"):format(t.bin, mark(s), s and ("(" .. s .. (v and (" " .. v) or "") .. ")") or "")
+      end
+      if lang.dap then parts[#parts + 1] = "debug:" .. lang.dap end
+      add(("  %-22s %s"):format(lang.label, table.concat(parts, "  ")))
+      -- A reason can run over several lines (a tool's error output, say):
+      -- indent the lines after the first under its text.
+      for _, problem in ipairs(Provision.P.failed[id] or {}) do
+        add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
+      end
+      if id == "c" and exe("clangd") then
+        local r = vim.system({ "clangd", "--version" }, { text = true }):wait()
+        local major = Lsp.CLANGD.too_old(r.stdout)
+        if major then
+          add(("      ! clangd %d (%s) is older than %d and has known problems, such as wrong #include fixes.")
+            :format(major, source_of("clangd"), Lsp.CLANGD.min))
+          add("        Remove it (sudo apt remove clangd, or your system's way) and reopen Nvim: Longhand")
+          add("        then installs a current clangd through Mason. Or install clangd 20+ from apt.llvm.org.")
+        end
       end
     end
-    for _, problem in ipairs(KEY_PROBLEMS) do add("  ! " .. problem) end
     add("")
-  end
-  add("Where Longhand lives, and what it set aside")
-  for _, k in ipairs({ "config", "data", "state", "cache" }) do
-    local orig = DIR[k] .. "-orig"
-    local kept = (uv.fs_lstat(orig) ~= nil) and ("   previous: " .. orig) or ""
-    add(("  %-6s %s%s"):format(k, DIR[k], kept))
-  end
-  add(("  neovim %s"):format(LC.lexists(DIR.opt) and joinpath(DIR.opt, "current") or "(not installed by Longhand)"))
-  if uv.fs_stat(DIR.config .. "-orig") then add("  Your previous configuration runs with:  NVIM_APPNAME=nvim-orig nvim") end
-  add("  Stock Neovim without any configuration:  nvim --clean")
-  if uv.fs_stat(DIR.trash) then add("  State kept from an earlier uninstall: " .. DIR.trash) end
-  add("")
-  add("Core tools")
-  for _, key in ipairs({ "git", "curl", "cc", "unzip" }) do
-    local d = SYSDEPS[key]
-    local cmd = not d:ok() and sysdep_command(d)
-    add(("  %s %-10s %s"):format(mark(d:ok()), key, cmd and ("→ " .. cmd) or ""))
-  end
-  for _, b in ipairs({ "rg", "fd", "fzf", "tree-sitter" }) do
-    local s = source_of(b)
-    add(("  %s %-10s %s"):format(mark(s), b, s or "(fetched automatically when needed)"))
-  end
-  add("")
-  add("Runtimes")
-  local node = cmd_major_version({ "node", "--version" }, "^v(%d+)")
-  add(("  %s node       %s"):format(mark(node and node >= 18), node and ("v" .. node .. " · " .. source_of("node"))
-    or "(portable LTS fetched on first web/JS file)"))
-  local jhome = jdk_home_from(JDK_DIR)
-  local jsys = java_major("java")
-  add(("  %s jdk 21+    %s"):format(mark(jhome or (jsys or 0) >= 21),
-    jhome and ("sandbox · " .. jhome) or (jsys and ("system java " .. jsys) or "(portable JDK fetched on first .java)")))
-  local py = python_cmd()
-  add(("  %s python     %s"):format(mark(py), py or "not found — needed by Python, Java and clang-format tooling"))
-  for _, b in ipairs({ "go", "cargo", "php" }) do
-    add(("  %s %-10s %s"):format(mark(exe(b)), b, exe(b) and source_of(b) or "not found (only needed for that language)"))
-  end
-  add("")
-  -- Language tools are not pinned, so their installed versions are listed
-  -- here: what to report when a server or formatter misbehaves.
-  add("Languages   (tool: source, version)")
-  local ids = vim.tbl_keys(LANGS)
-  table.sort(ids)
-  local have_ts = ts_installed()
-  local versions = installed_tools() or {}
-  for _, id in ipairs(ids) do
-    local lang = LANGS[id]
-    local parts = {}
-    local ts_ok = true
-    for _, l in ipairs(lang.ts) do if not have_ts[l] then ts_ok = false end end
-    parts[#parts + 1] = "parser " .. mark(ts_ok)
-    for _, t in ipairs(lang.tools) do
-      local s = source_of(t.bin)
-      local v = s == "mason" and t.mason and versions[t.mason]
-      parts[#parts + 1] = ("%s %s%s"):format(t.bin, mark(s), s and ("(" .. s .. (v and (" " .. v) or "") .. ")") or "")
+    local links = read_records("clangd-links.tsv")
+    add(("clangd index links: %d (each <project>/.cache → %s)"):format(#links, DIR.clangd))
+    local pkgs = read_records("system-packages.tsv")
+    if #pkgs > 0 then
+      add("System packages installed through Longhand (kept on uninstall):")
+      for _, p in ipairs(pkgs) do add("  " .. p[2] .. "   (" .. p[3] .. ")") end
     end
-    if lang.dap then parts[#parts + 1] = "debug:" .. lang.dap end
-    add(("  %-22s %s"):format(lang.label, table.concat(parts, "  ")))
-    -- A reason can run over several lines (a tool's error output, say):
-    -- indent the lines after the first under its text.
-    for _, problem in ipairs(P.failed[id] or {}) do
-      add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
-    end
-    if id == "c" and exe("clangd") then
-      local r = vim.system({ "clangd", "--version" }, { text = true }):wait()
-      local major = CLANGD.too_old(r.stdout)
-      if major then
-        add(("      ! clangd %d (%s) is older than %d and has known problems, such as wrong #include fixes.")
-          :format(major, source_of("clangd"), CLANGD.min))
-        add("        Remove it (sudo apt remove clangd, or your system's way) and reopen Nvim: Longhand")
-        add("        then installs a current clangd through Mason. Or install clangd 20+ from apt.llvm.org.")
-      end
-    end
-  end
-  add("")
-  local links = read_records("clangd-links.tsv")
-  add(("clangd index links: %d (each <project>/.cache → %s)"):format(#links, DIR.clangd))
-  local pkgs = read_records("system-packages.tsv")
-  if #pkgs > 0 then
-    add("System packages installed through Longhand (kept on uninstall):")
-    for _, p in ipairs(pkgs) do add("  " .. p[2] .. "   (" .. p[3] .. ")") end
-  end
-  add("")
-  add("Missing pieces install themselves when a file of that language is opened;")
-  add(":Longhand install <lang> (or all) does it now.  q closes this window.")
-  show_report("Longhand doctor", L)
-end, { desc = "Report what the IDE has, lacks, and where things came from" })
-
--- :Longhand diff — what the live state changes against the generation in effect
--- (its LOCK and its init.lua): the Neovim release, each plugin's commits with
--- their subjects, and the text of init.lua. It answers "what did this update bring?" before :Longhand pin or
--- :Longhand rollback, and does the same for unpinned changes made by hand.
--- Commit subjects come from the plugins' local git history (an update has
--- already fetched them), so no network is needed.
-local DIFF_SUBJECTS = 6   -- commit subjects shown per plugin
-
--- A plugin's directory: from lazy.nvim's spec, else its default place.
-local function plugin_dir(name)
-  local ok, cfg = pcall(require, "lazy.core.config")
-  local p = ok and cfg.plugins[name]
-  return p and p.dir or joinpath(DIR.data, "lazy", name)
-end
-
--- How one plugin moved from commit `old` to `new`: a summary, then the
--- subjects of the newest commits (or of those undone, when it went back).
-local function plugin_moves(name, old, new)
-  local dir = plugin_dir(name)
-  local function count(range)
-    local out = git_lines(dir, { "rev-list", "--count", range })
-    return out and tonumber(out[1])
-  end
-  local fwd, back = count(old .. ".." .. new), count(new .. ".." .. old)
-  if not fwd or not back then return "history not available locally", {} end
-  local range = fwd > 0 and (old .. ".." .. new) or (new .. ".." .. old)
-  local subjects = git_lines(dir, { "log", "--format=%h %s", "-n", tostring(DIFF_SUBJECTS), range }) or {}
-  local total = fwd > 0 and fwd or back
-  if total > #subjects then subjects[#subjects + 1] = ("… %d more"):format(total - #subjects) end
-  local what = fwd > 0 and ("%d new commit%s"):format(fwd, fwd == 1 and "" or "s")
-    or ("%d commit%s back"):format(back, back == 1 and "" or "s")
-  if fwd > 0 and back > 0 then what = what .. (", %d dropped (history rewritten)"):format(back) end
-  return what, subjects
-end
-
-sub("diff", function()
-  local state = generation_state()   -- also refreshes lazy.nvim's lockfile
-  local gen = LC.gen_current()
-  local cand = LC.json_read(FILE.candidate)
-  -- Compare with the LOCK of the generation in effect. That is the LOCK this
-  -- session loaded, except while a release is tried: then init.lua, LOCK
-  -- included, is already the new one. (This local hides the global LOCK
-  -- for the rest of the function.)
-  local LOCK = gen and LC.lock_from_text(LC.gen_text(gen)) or LOCK
-  local L, changes = {}, 0
-  local function add(s) L[#L + 1] = s end
-  local short = function(c) return c and c:sub(1, 7) or "?" end
-  add(("Changes against generation %s  (state: %s)"):format(gen or "none",
-    ({ pinned = "pinned", modified = "unpinned changes", candidate = "candidate" })[state]))
-  add("")
-
-  if cand and cand.scope == "release" then
-    add(("Longhand  release %s → %s"):format(cand.from or "unknown", cand.to))
     add("")
+    add("Missing pieces install themselves when a file of that language is opened;")
+    add(":Longhand install <lang> (or all) does it now.  q closes this window.")
+    show_report("Longhand doctor", L)
+  end, { desc = "Report what the IDE has, lacks, and where things came from" })
+
+  -- :Longhand diff — what the live state changes against the generation in effect
+  -- (its LOCK and its init.lua): the Neovim release, each plugin's commits with
+  -- their subjects, and the text of init.lua. It answers "what did this update bring?" before :Longhand pin or
+  -- :Longhand rollback, and does the same for unpinned changes made by hand.
+  -- Commit subjects come from the plugins' local git history (an update has
+  -- already fetched them), so no network is needed.
+  local DIFF_SUBJECTS = 6   -- commit subjects shown per plugin
+
+  -- A plugin's directory: from lazy.nvim's spec, else its default place.
+  local function plugin_dir(name)
+    local ok, cfg = pcall(require, "lazy.core.config")
+    local p = ok and cfg.plugins[name]
+    return p and p.dir or joinpath(DIR.data, "lazy", name)
   end
 
-  -- Neovim: the build in place (a candidate's, once an update has run).
-  local tag = LC.current_tag() or LC.running_tag()
-  if tag ~= LOCK.neovim then
-    changes = changes + 1
-    add(("Neovim   %s → %s%s"):format(LOCK.neovim, tag, LC.running_tag() ~= tag and "   (restart to run it)" or ""))
-    add("")
-  end
-
-  -- Plugins: the LOCK's commits against those checked out now.
-  local lf = LC.json_read(FILE.lockfile) or {}
-  local names, seen = {}, {}
-  for _, t in ipairs({ LOCK.plugins, lf }) do
-    for name in pairs(t) do if not seen[name] then seen[name] = true; names[#names + 1] = name end end
-  end
-  table.sort(names)
-  local block, same = {}, 0
-  for _, name in ipairs(names) do
-    local old = LOCK.plugins[name] and LOCK.plugins[name].commit
-    local new = lf[name] and lf[name].commit
-    if old == new then
-      same = same + 1
-    elseif not old then
-      block[#block + 1] = ("  %-24s new, at %s"):format(name, short(new))
-    elseif not new then
-      block[#block + 1] = ("  %-24s removed (was %s)"):format(name, short(old))
-    else
-      local what, subjects = plugin_moves(name, old, new)
-      block[#block + 1] = ("  %-24s %s → %s   %s"):format(name, short(old), short(new), what)
-      for _, s in ipairs(subjects) do block[#block + 1] = "      " .. s end
+  -- How one plugin moved from commit `old` to `new`: a summary, then the
+  -- subjects of the newest commits (or of those undone, when it went back).
+  local function plugin_moves(name, old, new)
+    local dir = plugin_dir(name)
+    local function count(range)
+      local out = git_lines(dir, { "rev-list", "--count", range })
+      return out and tonumber(out[1])
     end
+    local fwd, back = count(old .. ".." .. new), count(new .. ".." .. old)
+    if not fwd or not back then return "history not available locally", {} end
+    local range = fwd > 0 and (old .. ".." .. new) or (new .. ".." .. old)
+    local subjects = git_lines(dir, { "log", "--format=%h %s", "-n", tostring(DIFF_SUBJECTS), range }) or {}
+    local total = fwd > 0 and fwd or back
+    if total > #subjects then subjects[#subjects + 1] = ("… %d more"):format(total - #subjects) end
+    local what = fwd > 0 and ("%d new commit%s"):format(fwd, fwd == 1 and "" or "s")
+      or ("%d commit%s back"):format(back, back == 1 and "" or "s")
+    if fwd > 0 and back > 0 then what = what .. (", %d dropped (history rewritten)"):format(back) end
+    return what, subjects
   end
-  local moved = #names - same
-  changes = changes + moved
-  add(("Plugins  %d changed, %d unchanged"):format(moved, same))
-  vim.list_extend(L, block)
-  add("")
 
-  -- init.lua itself: edits since the generation was stored (settings, specs
-  -- added by :Longhand add, …), as a unified diff with two lines of context.
-  local stored = gen and LC.gen_text(gen)
-  local text = LC.norm(LC.read_file(FILE.init) or "")
-  if stored and stored ~= text then
-    changes = changes + 1
-    local diff = vim.split(vim.text.diff(stored, text, { ctxlen = 2 }), "\n", { trimempty = true })
+  sub("diff", function()
+    local state = generation_state()   -- also refreshes lazy.nvim's lockfile
+    local gen = LC.gen_current()
+    local cand = LC.json_read(FILE.candidate)
+    -- Compare with the LOCK of the generation in effect. That is the LOCK this
+    -- session loaded, except while a release is tried: then init.lua, LOCK
+    -- included, is already the new one. (This local hides the global LOCK
+    -- for the rest of the function.)
+    local LOCK = gen and LC.lock_from_text(LC.gen_text(gen)) or LOCK
+    local L, changes = {}, 0
+    local function add(s) L[#L + 1] = s end
+    local short = function(c) return c and c:sub(1, 7) or "?" end
+    add(("Changes against generation %s  (state: %s)"):format(gen or "none",
+      ({ pinned = "pinned", modified = "unpinned changes", candidate = "candidate" })[state]))
+    add("")
+
     if cand and cand.scope == "release" then
-      -- A release changes init.lua throughout: count, do not list.
-      local plus, minus = 0, 0
-      for _, line in ipairs(diff) do
-        if line:match("^%+") then plus = plus + 1 elseif line:match("^%-") then minus = minus + 1 end
+      add(("Longhand  release %s → %s"):format(cand.from or "unknown", cand.to))
+      add("")
+    end
+
+    -- Neovim: the build in place (a candidate's, once an update has run).
+    local tag = LC.current_tag() or LC.running_tag()
+    if tag ~= LOCK.neovim then
+      changes = changes + 1
+      add(("Neovim   %s → %s%s"):format(LOCK.neovim, tag, LC.running_tag() ~= tag and "   (restart to run it)" or ""))
+      add("")
+    end
+
+    -- Plugins: the LOCK's commits against those checked out now.
+    local lf = LC.json_read(FILE.lockfile) or {}
+    local names, seen = {}, {}
+    for _, t in ipairs({ LOCK.plugins, lf }) do
+      for name in pairs(t) do if not seen[name] then seen[name] = true; names[#names + 1] = name end end
+    end
+    table.sort(names)
+    local block, same = {}, 0
+    for _, name in ipairs(names) do
+      local old = LOCK.plugins[name] and LOCK.plugins[name].commit
+      local new = lf[name] and lf[name].commit
+      if old == new then
+        same = same + 1
+      elseif not old then
+        block[#block + 1] = ("  %-24s new, at %s"):format(name, short(new))
+      elseif not new then
+        block[#block + 1] = ("  %-24s removed (was %s)"):format(name, short(old))
+      else
+        local what, subjects = plugin_moves(name, old, new)
+        block[#block + 1] = ("  %-24s %s → %s   %s"):format(name, short(old), short(new), what)
+        for _, s in ipairs(subjects) do block[#block + 1] = "      " .. s end
       end
-      add(("init.lua  the release's file: %d lines added, %d removed; %s"):format(plus, minus,
-        ({ clean = "you had no changes of your own", merged = "your own changes are merged in",
-          replace = "your own changes were replaced (they are in generation " .. tostring(gen) .. ")" })[cand.how] or ""))
-    else
-      add("init.lua  edited since the generation was stored")
-      for _, line in ipairs(diff) do add("  " .. line) end
     end
+    local moved = #names - same
+    changes = changes + moved
+    add(("Plugins  %d changed, %d unchanged"):format(moved, same))
+    vim.list_extend(L, block)
     add("")
-  end
 
-  if changes == 0 then
-    L = { ("No changes: the live state matches generation %s."):format(gen or "none") }
-  else
-    add(":Longhand pin keeps these changes as a new generation; :Longhand rollback drops them.  q closes this window.")
-  end
-  show_report("Longhand diff", L)
-end, { desc = "Show what the live state changes against the generation in effect" })
-
--- :Longhand uninstall — hand over to a Neovim running from a temporary copy. It
--- waits for this one to exit (nothing can remove the directories it is using),
--- restores your previous configuration from nvim-orig, undoes the changes made
--- inside projects, and keeps or deletes Longhand's state.
-sub("uninstall", function()
-  if not LC.lexists(FILE.marker) then
-    return notify("Longhand was not installed by its installer here; nothing to uninstall.", vim.log.levels.WARN)
-  end
-  local msg = {
-    "Remove Longhand?", "",
-    "Your previous configuration (*-orig directories) comes back, the `nvim` command",
-    "is handed back, and clangd's links and .git/info/exclude lines are undone.", "",
-    "Longhand's own state — plugins, tools, generations, edit history — can be kept in",
-    "  " .. DIR.trash,
-    "so that a later install restores it instead of downloading everything again.", "",
-    "Neovim quits now; the removal finishes in the background a moment later. Its log:",
-    "  " .. joinpath(vim.uv.os_tmpdir(), LC.UNINSTALL_PREFIX .. "*", "uninstall.log"),
-  }
-  -- confirm(msg, choices, default): a dialog; "&K" makes K the shortcut key.
-  -- Returns the number of the choice (3, Cancel, is the default; 0 = Esc).
-  local choice = vim.fn.confirm(table.concat(msg, "\n"), "&Keep state in trash\n&Delete everything\n&Cancel", 3)
-  if choice ~= 1 and choice ~= 2 then return end
-  -- Unsaved changes are settled before anything starts: the uninstaller waits
-  -- for this Neovim to exit, so a quit that is cancelled half-way would leave
-  -- it waiting, and it would uninstall whenever Neovim is closed later.
-  -- getbufinfo({ bufmodified = 1 }) lists buffers with unsaved changes. Only
-  -- file buffers count ('buftype' "" or "acwrite"): scratch buffers such as
-  -- the start screen are "modified" too, but quitting never asks about them,
-  -- and terminal buffers simply end their programs.
-  local unsaved = {}
-  for _, b in ipairs(vim.fn.getbufinfo({ bufmodified = 1 })) do
-    local bt = vim.bo[b.bufnr].buftype
-    if bt == "" or bt == "acwrite" then
-      unsaved[#unsaved + 1] = b.name ~= "" and vim.fn.fnamemodify(b.name, ":~:.") or "[No Name]"
+    -- init.lua itself: edits since the generation was stored (settings, specs
+    -- added by :Longhand add, …), as a unified diff with two lines of context.
+    local stored = gen and LC.gen_text(gen)
+    local text = LC.norm(LC.read_file(FILE.init) or "")
+    if stored and stored ~= text then
+      changes = changes + 1
+      local diff = vim.split(vim.text.diff(stored, text, { ctxlen = 2 }), "\n", { trimempty = true })
+      if cand and cand.scope == "release" then
+        -- A release changes init.lua throughout: count, do not list.
+        local plus, minus = 0, 0
+        for _, line in ipairs(diff) do
+          if line:match("^%+") then plus = plus + 1 elseif line:match("^%-") then minus = minus + 1 end
+        end
+        add(("init.lua  the release's file: %d lines added, %d removed; %s"):format(plus, minus,
+          ({ clean = "you had no changes of your own", merged = "your own changes are merged in",
+            replace = "your own changes were replaced (they are in generation " .. tostring(gen) .. ")" })[cand.how] or ""))
+      else
+        add("init.lua  edited since the generation was stored")
+        for _, line in ipairs(diff) do add("  " .. line) end
+      end
+      add("")
     end
-  end
-  if #unsaved > 0 then
-    return notify("Write or discard these first, then run :Longhand uninstall again: " .. table.concat(unsaved, ", "),
-      vim.log.levels.WARN)
-  end
-  local ok, err = pcall(LC.uninstall_handoff, choice == 1, true)
-  if not ok then return notify("Uninstall could not start: " .. tostring(err), vim.log.levels.ERROR) end
-  vim.cmd("qall!")   -- nothing unsaved is left (checked above); ! also ends terminal jobs
-end, { desc = "Remove Longhand and restore the previous Neovim configuration" })
 
--- :Longhand itself. Without a subcommand (or with an unknown one) it lists
--- them. The argument count is checked here, as Neovim would for a command of
--- its own, so that a subcommand never sees a wrong one.
-local function sub_list()
-  local names = vim.tbl_keys(SUB)
-  table.sort(names)
-  local lines = { "Usage: :Longhand <subcommand> [arguments]   (<Tab> completes both)" }
-  for _, n in ipairs(names) do
-    local usage = SUB[n].usage   -- padded by display width: "…" is one column, three bytes
-    lines[#lines + 1] = ("  %-14s %s%s %s"):format(n, usage,
-      (" "):rep(math.max(0, 24 - vim.fn.strdisplaywidth(usage))), SUB[n].desc)
+    if changes == 0 then
+      L = { ("No changes: the live state matches generation %s."):format(gen or "none") }
+    else
+      add(":Longhand pin keeps these changes as a new generation; :Longhand rollback drops them.  q closes this window.")
+    end
+    show_report("Longhand diff", L)
+  end, { desc = "Show what the live state changes against the generation in effect" })
+
+  -- :Longhand uninstall — hand over to a Neovim running from a temporary copy. It
+  -- waits for this one to exit (nothing can remove the directories it is using),
+  -- restores your previous configuration from nvim-orig, undoes the changes made
+  -- inside projects, and keeps or deletes Longhand's state.
+  sub("uninstall", function()
+    if not LC.lexists(FILE.marker) then
+      return notify("Longhand was not installed by its installer here; nothing to uninstall.", vim.log.levels.WARN)
+    end
+    local msg = {
+      "Remove Longhand?", "",
+      "Your previous configuration (*-orig directories) comes back, the `nvim` command",
+      "is handed back, and clangd's links and .git/info/exclude lines are undone.", "",
+      "Longhand's own state — plugins, tools, generations, edit history — can be kept in",
+      "  " .. DIR.trash,
+      "so that a later install restores it instead of downloading everything again.", "",
+      "Neovim quits now; the removal finishes in the background a moment later. Its log:",
+      "  " .. joinpath(vim.uv.os_tmpdir(), LC.UNINSTALL_PREFIX .. "*", "uninstall.log"),
+    }
+    -- confirm(msg, choices, default): a dialog; "&K" makes K the shortcut key.
+    -- Returns the number of the choice (3, Cancel, is the default; 0 = Esc).
+    local choice = vim.fn.confirm(table.concat(msg, "\n"), "&Keep state in trash\n&Delete everything\n&Cancel", 3)
+    if choice ~= 1 and choice ~= 2 then return end
+    -- Unsaved changes are settled before anything starts: the uninstaller waits
+    -- for this Neovim to exit, so a quit that is cancelled half-way would leave
+    -- it waiting, and it would uninstall whenever Neovim is closed later.
+    -- getbufinfo({ bufmodified = 1 }) lists buffers with unsaved changes. Only
+    -- file buffers count ('buftype' "" or "acwrite"): scratch buffers such as
+    -- the start screen are "modified" too, but quitting never asks about them,
+    -- and terminal buffers simply end their programs.
+    local unsaved = {}
+    for _, b in ipairs(vim.fn.getbufinfo({ bufmodified = 1 })) do
+      local bt = vim.bo[b.bufnr].buftype
+      if bt == "" or bt == "acwrite" then
+        unsaved[#unsaved + 1] = b.name ~= "" and vim.fn.fnamemodify(b.name, ":~:.") or "[No Name]"
+      end
+    end
+    if #unsaved > 0 then
+      return notify("Write or discard these first, then run :Longhand uninstall again: " .. table.concat(unsaved, ", "),
+        vim.log.levels.WARN)
+    end
+    local ok, err = pcall(LC.uninstall_handoff, choice == 1, true)
+    if not ok then return notify("Uninstall could not start: " .. tostring(err), vim.log.levels.ERROR) end
+    vim.cmd("qall!")   -- nothing unsaved is left (checked above); ! also ends terminal jobs
+  end, { desc = "Remove Longhand and restore the previous Neovim configuration" })
+
+  -- :Longhand itself. Without a subcommand (or with an unknown one) it lists
+  -- them. The argument count is checked here, as Neovim would for a command of
+  -- its own, so that a subcommand never sees a wrong one.
+  local function sub_list()
+    local names = vim.tbl_keys(SUB)
+    table.sort(names)
+    local lines = { "Usage: :Longhand <subcommand> [arguments]   (<Tab> completes both)" }
+    for _, n in ipairs(names) do
+      local usage = SUB[n].usage   -- padded by display width: "…" is one column, three bytes
+      lines[#lines + 1] = ("  %-14s %s%s %s"):format(n, usage,
+        (" "):rep(math.max(0, 24 - vim.fn.strdisplaywidth(usage))), SUB[n].desc)
+    end
+    return table.concat(lines, "\n")
   end
-  return table.concat(lines, "\n")
+
+  vim.api.nvim_create_user_command("Longhand", function(cmd)
+    local name, rest = cmd.args:match("^%s*(%S+)%s*(.-)%s*$")
+    local s = name and SUB[name]
+    if not s then
+      return notify((name and ("Unknown subcommand: " .. name .. "\n") or "") .. sub_list(),
+        name and vim.log.levels.WARN or nil)
+    end
+    local fargs = vim.list_slice(cmd.fargs, 2)
+    local n, given = s.nargs, #fargs
+    if not ((n == 0 and given == 0) or (n == 1 and given == 1) or (n == "?" and given <= 1) or n == "*") then
+      return notify(("Usage: :Longhand %s %s"):format(name, s.usage), vim.log.levels.WARN)
+    end
+    s.fn({ args = rest, fargs = fargs })
+  end, {
+    nargs = "*", desc = "Manage Longhand: update, pin, rollback, doctor, … (<Tab> lists them)",
+    -- complete(arglead, cmdline, pos): the subcommand names first, then what
+    -- that subcommand completes for its own arguments.
+    complete = function(arglead, cmdline, pos)
+      local words = vim.split(cmdline:sub(1, pos), "%s+", { trimempty = false })
+      if #words <= 2 then   -- still typing the subcommand
+        local names = vim.tbl_filter(function(n) return vim.startswith(n, arglead) end, vim.tbl_keys(SUB))
+        table.sort(names)
+        return names
+      end
+      local s = SUB[words[2]]
+      if not (s and s.complete) then return {} end
+      local items = type(s.complete) == "function" and s.complete(arglead, cmdline, pos)
+        or vim.fn.getcompletion(arglead, s.complete)
+      return vim.tbl_filter(function(i) return vim.startswith(i, arglead) end, items)
+    end,
+  })
 end
-
-vim.api.nvim_create_user_command("Longhand", function(cmd)
-  local name, rest = cmd.args:match("^%s*(%S+)%s*(.-)%s*$")
-  local s = name and SUB[name]
-  if not s then
-    return notify((name and ("Unknown subcommand: " .. name .. "\n") or "") .. sub_list(),
-      name and vim.log.levels.WARN or nil)
-  end
-  local fargs = vim.list_slice(cmd.fargs, 2)
-  local n, given = s.nargs, #fargs
-  if not ((n == 0 and given == 0) or (n == 1 and given == 1) or (n == "?" and given <= 1) or n == "*") then
-    return notify(("Usage: :Longhand %s %s"):format(name, s.usage), vim.log.levels.WARN)
-  end
-  s.fn({ args = rest, fargs = fargs })
-end, {
-  nargs = "*", desc = "Manage Longhand: update, pin, rollback, doctor, … (<Tab> lists them)",
-  -- complete(arglead, cmdline, pos): the subcommand names first, then what
-  -- that subcommand completes for its own arguments.
-  complete = function(arglead, cmdline, pos)
-    local words = vim.split(cmdline:sub(1, pos), "%s+", { trimempty = false })
-    if #words <= 2 then   -- still typing the subcommand
-      local names = vim.tbl_filter(function(n) return vim.startswith(n, arglead) end, vim.tbl_keys(SUB))
-      table.sort(names)
-      return names
-    end
-    local s = SUB[words[2]]
-    if not (s and s.complete) then return {} end
-    local items = type(s.complete) == "function" and s.complete(arglead, cmdline, pos)
-      or vim.fn.getcompletion(arglead, s.complete)
-    return vim.tbl_filter(function(i) return vim.startswith(i, arglead) end, items)
-  end,
-})
+require("longhand.commands")
