@@ -150,7 +150,7 @@ end
 -- :Longhand update uses it to find what you changed since, and moves it on.
 -- @@LOCK BEGIN
 local LOCK = {
-  release = "1.3.1",
+  release = "1.3.2",
   pinned = "2026-12-14",
   neovim = "v0.12.6",
   plugins = {
