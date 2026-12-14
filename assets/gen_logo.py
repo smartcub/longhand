@@ -28,8 +28,44 @@ for idx,(key,label) in enumerate(items):
     g[r][c]=(key,KEY,False)
     for j,ch in enumerate(label):
         if ch!=' ': g[r][c+3+j]=(ch,LBL,False)
-# Edit this line; it is centred automatically.
-stats="Neovim 0.12.6 · 31 plugins · started in 66 ms"
+# The line under the menu, as the start screen shows it, measured on this machine:
+# nvim (your Longhand) is started three times with a UI, in a pseudo-terminal, and
+# the middle start-up time is kept. LOGO_STATS="..." sets the line by hand instead.
+def measure(runs=3):
+    import json,os,pty,select,signal,struct,fcntl,termios,tempfile,time
+    out=os.path.join(tempfile.mkdtemp(),"stats.json")
+    probe=("autocmd UIEnter * ++once lua vim.defer_fn(function() local s=require('lazy').stats() "
+           "local v=vim.version() vim.fn.writefile({vim.json.encode({v=v.major..'.'..v.minor..'.'..v.patch,"
+           f"n=s.count,ms=s.startuptime}})}},'{out}') vim.cmd('qa!') end,200)")
+    got=[]
+    for _ in range(runs):
+        pid,fd=pty.fork()
+        if pid==0:
+            fcntl.ioctl(0,termios.TIOCSWINSZ,struct.pack("HHHH",40,120,0,0))
+            os.chdir(os.path.dirname(out))
+            try: os.execvp("nvim",["nvim","-i","NONE","--cmd",probe])
+            finally: os._exit(127)
+        end=time.time()+60
+        while time.time()<end:
+            if select.select([fd],[],[],0.5)[0]:
+                try:
+                    if not os.read(fd,65536): break
+                except OSError: break
+            elif os.waitpid(pid,os.WNOHANG)[0]: break
+        else: os.kill(pid,signal.SIGKILL)
+        try: os.waitpid(pid,0)
+        except ChildProcessError: pass
+        os.close(fd)
+        if os.path.exists(out):
+            got.append(json.load(open(out))); os.remove(out)
+    os.rmdir(os.path.dirname(out))
+    if not got: raise SystemExit("gen_logo: could not start nvim to measure it; set LOGO_STATS")
+    ms=sorted(r["ms"] for r in got)[len(got)//2]
+    r=got[-1]
+    return f"Neovim {r['v']} · {r['n']} plugins · started in {int(ms+0.5)} ms"
+import os
+stats=os.environ.get("LOGO_STATS") or measure()
+print("gen_logo:", stats, file=__import__("sys").stderr)
 st=(W-len(stats))//2
 for j,ch in enumerate(stats):
     if ch!=' ': g[H-1][st+j]=(ch,"#657b83",False)
