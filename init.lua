@@ -5717,6 +5717,33 @@ local plugins = {
     config = function()
       local dap, dapui = require("dap"), require("dapui")
       dapui.setup()
+      -- The program's output goes to a terminal in dap-ui's console pane.
+      -- dap-ui hands nvim-dap only that buffer, so nvim-dap made the terminal
+      -- half the screen tall while the pane is 10 lines, and the output sat
+      -- above what the pane shows until you entered it once. Hand over the
+      -- pane's window as well, so the terminal takes its size, and keep the
+      -- pane on the newest line while you work elsewhere (dap-ui scrolls it
+      -- only while the console is the current window).
+      local console = dap.defaults.fallback.terminal_win_cmd
+      dap.defaults.fallback.terminal_win_cmd = function(config)
+        local buf = console(config)
+        if not vim.b[buf].longhand_follow then
+          vim.b[buf].longhand_follow = true
+          vim.api.nvim_buf_attach(buf, false, { on_lines = function()
+            vim.schedule(function()
+              if not vim.api.nvim_buf_is_valid(buf) then return end
+              local last = vim.api.nvim_buf_line_count(buf)
+              for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+                if w ~= vim.api.nvim_get_current_win() then
+                  vim.api.nvim_win_set_cursor(w, { last, 0 })
+                end
+              end
+            end)
+          end })
+        end
+        local win = vim.fn.bufwinid(buf)
+        return buf, win ~= -1 and win or nil
+      end
       -- Close the panes, then run dap_end (section 11). A stop (<S-F5>) closes
       -- the session as soon as the adapter answers, so terminated/exited may
       -- never come: the last session ending (on_session with no new one) does
