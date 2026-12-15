@@ -1293,8 +1293,9 @@ do
   -- (detach). An interactive bash or zsh whose stderr is not a terminal opens
   -- /dev/tty and makes itself the terminal's foreground job, so Ctrl+C would
   -- reach it instead of this installer, which would go on as if nothing had
-  -- been pressed. Themes may print, so PATH is fenced by markers. A startup file that hangs (`exec tmux`, say) hits the timeout;
-  -- a login is then asked again without -i.
+  -- been pressed. Themes may print, so PATH is fenced by markers. A startup
+  -- file that hangs (`exec tmux`, say) hits the timeout; a login is then asked
+  -- again without -i.
   local function shell_env(sh)
     return { HOME = HOME, USER = vim.env.USER, LOGNAME = vim.env.LOGNAME, SHELL = sh, TERM = "dumb",
       LANG = vim.env.LANG, PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
