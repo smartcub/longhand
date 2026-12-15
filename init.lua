@@ -541,32 +541,39 @@ local KEYS = {
 -- Pure facts and helpers: nothing here writes to disk when it runs, because
 -- the installer must look around before it is allowed to touch anything
 -- (longhand.fs at the end only defines how files are written).
+--
+-- What the whole file uses stays a local of its own (uv, OS, IS_WIN, HOME,
+-- HEADLESS, exe, joinpath, DIR, FILE, notify), as do the modules (Fs, Proc,
+-- Source). What only a few places use, mostly installing and uninstalling,
+-- is a field of Platform, so it takes no local of the main chunk (Lua allows
+-- 200; see check.lua).
 local uv = vim.uv
-local OS, ARCH
+local Platform = {}
+local OS
 do
   local uname = uv.os_uname()
   OS = (uname.sysname == "Darwin" and "mac")
     or (uname.sysname:find("Windows") and "win")
     or "linux"
-  ARCH = (uname.machine:find("arm64") or uname.machine:find("aarch64")) and "arm64" or "x64"
+  Platform.ARCH = (uname.machine:find("arm64") or uname.machine:find("aarch64")) and "arm64" or "x64"
 end
 local IS_WIN = OS == "win"
-local PATH_SEP = IS_WIN and ";" or ":"
-local EXE = IS_WIN and ".exe" or ""
-local SCRIPT = type(_G.arg) == "table" and _G.arg[0] ~= nil   -- run by `nvim -l`
-local HEADLESS = SCRIPT or #vim.api.nvim_list_uis() == 0
+Platform.PATH_SEP = IS_WIN and ";" or ":"
+Platform.EXE = IS_WIN and ".exe" or ""
+Platform.SCRIPT = type(_G.arg) == "table" and _G.arg[0] ~= nil   -- run by `nvim -l`
+local HEADLESS = Platform.SCRIPT or #vim.api.nvim_list_uis() == 0
 local HOME = vim.fs.normalize(uv.os_homedir() or "")
 
 local function exe(name) return vim.fn.executable(name) == 1 end
 
 -- Added to network errors: what the user can do about them.
-local NET_HINT = "Check the network, or set a mirror in SETTINGS (README: Settings)."
+Platform.NET_HINT = "Check the network, or set a mirror in SETTINGS (README: Settings)."
 local function joinpath(...) return vim.fs.joinpath(...) end
 
 -- Neovim's four directories for an application name, computed the way Neovim
 -- computes them. The uninstaller runs under a borrowed name, so it cannot
 -- simply ask stdpath() for the real ones.
-local function nvim_dirs(name)
+function Platform.nvim_dirs(name)
   local env = vim.env
   if IS_WIN then
     local lad = env.LOCALAPPDATA or joinpath(HOME, "AppData", "Local")
@@ -585,19 +592,20 @@ local function nvim_dirs(name)
   }
 end
 
--- DIR and FILE are filled in by relocate(), which the uninstaller calls again
--- to point every helper at the real application name.
+-- DIR and FILE are filled in by Platform.relocate(), which the uninstaller
+-- calls again to point every helper at the real application name.
 local DIR, FILE = {}, {}
-local BIN_DIR = joinpath(HOME, ".local", "bin")
+Platform.BIN_DIR = joinpath(HOME, ".local", "bin")
 -- Windows: winget's LLVM package installs clang here but does not add it to
 -- PATH. The sandbox (section 4) adds it for this Neovim only; the installer's
 -- compiler check looks here too. install.ps1 uses the same path.
-local LLVM_BIN = IS_WIN and joinpath(vim.env.ProgramFiles or "C:/Program Files", "LLVM", "bin") or nil
-local ENTRY      -- the command entry: a link on Unix, a user PATH entry on Windows
+Platform.LLVM_BIN = IS_WIN and joinpath(vim.env.ProgramFiles or "C:/Program Files", "LLVM", "bin") or nil
+-- Platform.ENTRY, set by relocate(): the command entry, a link on Unix, a
+-- user PATH entry on Windows.
 
-local function relocate(name)
-  local base = nvim_dirs(name)
-  if not SCRIPT then   -- inside the editor Neovim's own answer is authoritative
+function Platform.relocate(name)
+  local base = Platform.nvim_dirs(name)
+  if not Platform.SCRIPT then   -- inside the editor Neovim's own answer is authoritative
     for k in pairs(base) do base[k] = vim.fn.stdpath(k) end
   end
   for k in pairs(DIR) do DIR[k] = nil end
@@ -623,13 +631,13 @@ local function relocate(name)
   FILE.history   = joinpath(DIR.records, "history.tsv")
   FILE.candidate = joinpath(DIR.records, "candidate.json")
   FILE.pending   = joinpath(DIR.records, "pending.json")
-  ENTRY = IS_WIN and joinpath(DIR.opt, "current", "bin") or joinpath(BIN_DIR, "nvim")
+  Platform.ENTRY = IS_WIN and joinpath(DIR.opt, "current", "bin") or joinpath(Platform.BIN_DIR, "nvim")
 end
-local APPNAME = vim.env.NVIM_APPNAME or "nvim"
-relocate(APPNAME)
+Platform.APPNAME = vim.env.NVIM_APPNAME or "nvim"
+Platform.relocate(Platform.APPNAME)
 
 -- Append a line to a record file (one record per line, tab-separated fields).
-local function record(file, ...)
+function Platform.record(file, ...)
   vim.fn.mkdir(DIR.records, "p")
   local f = io.open(joinpath(DIR.records, file), "a")
   if f then
@@ -638,7 +646,7 @@ local function record(file, ...)
   end
 end
 
-local function read_records(file)
+function Platform.read_records(file)
   local out = {}
   local f = io.open(joinpath(DIR.records, file))
   if not f then return out end
@@ -668,10 +676,9 @@ end
 -- start-up to end and are said together, in a message long enough for Neovim
 -- to wait for <Enter>. Nothing waits during start-up itself, and without a UI
 -- each is one line of output, as any message.
-local settings_problem
 do
   local problems = {}
-  settings_problem = function(msg)
+  Platform.settings_problem = function(msg)
     if HEADLESS or vim.v.vim_did_enter == 1 then return notify(msg, vim.log.levels.WARN) end
     problems[#problems + 1] = msg
     if #problems > 1 then return end
@@ -869,14 +876,14 @@ do
   function LC.say(msg)
     log_line("==> " .. msg)
     -- Script mode has no UI: plain stdout, flushed so the line shows at once.
-    if SCRIPT then io.write("==> ", msg, "\n"); io.flush(); return end
+    if Platform.SCRIPT then io.write("==> ", msg, "\n"); io.flush(); return end
     -- In the editor these steps block (downloads), so show them right away.
     vim.api.nvim_echo({ { msg } }, true, {})
     if not HEADLESS then vim.cmd.redraw() end
   end
   function LC.warn(msg)
     log_line("!!  " .. msg)
-    if SCRIPT then io.write("!!  ", msg, "\n"); io.flush() else notify(msg, vim.log.levels.WARN) end
+    if Platform.SCRIPT then io.write("!!  ", msg, "\n"); io.flush() else notify(msg, vim.log.levels.WARN) end
   end
   -- A failure stops the operation; script mode prints it and exits 1, the
   -- editor shows it as an error. error(msg, 0) keeps file:line out of it.
@@ -907,7 +914,7 @@ do
   -- Ask a yes/no question. --yes takes the default; the editor uses a dialog.
   function LC.ask(question, default_yes)
     if LC.yes then return default_yes end
-    if not SCRIPT then
+    if not Platform.SCRIPT then
       return vim.fn.confirm(question, "&Yes\n&No", default_yes and 1 or 2) == 1
     end
     io.write(question, default_yes and " [Y/n] " or " [y/N] ")
@@ -976,7 +983,7 @@ do
 
   -- History -------------------------------------------------------------------------
   function LC.history(action, detail)
-    record("history.tsv", os.date("%Y-%m-%d %H:%M"), action, detail or "")
+    Platform.record("history.tsv", os.date("%Y-%m-%d %H:%M"), action, detail or "")
   end
 
   -- Versions ------------------------------------------------------------------------
@@ -992,12 +999,12 @@ do
 
   -- Neovim builds under DIR.opt -------------------------------------------------------
   local function nvim_asset()
-    if OS == "linux" then return ARCH == "arm64" and "nvim-linux-arm64.tar.gz" or "nvim-linux-x86_64.tar.gz" end
-    if OS == "mac" then return ARCH == "arm64" and "nvim-macos-arm64.tar.gz" or "nvim-macos-x86_64.tar.gz" end
-    return ARCH == "arm64" and "nvim-win-arm64.zip" or "nvim-win64.zip"
+    if OS == "linux" then return Platform.ARCH == "arm64" and "nvim-linux-arm64.tar.gz" or "nvim-linux-x86_64.tar.gz" end
+    if OS == "mac" then return Platform.ARCH == "arm64" and "nvim-macos-arm64.tar.gz" or "nvim-macos-x86_64.tar.gz" end
+    return Platform.ARCH == "arm64" and "nvim-win-arm64.zip" or "nvim-win64.zip"
   end
   local function build_dir(tag) return joinpath(DIR.opt, "nvim-" .. tag) end
-  local function build_exe(dir) return joinpath(dir, "bin", "nvim" .. EXE) end
+  local function build_exe(dir) return joinpath(dir, "bin", "nvim" .. Platform.EXE) end
   local function current_link() return joinpath(DIR.opt, "current") end
   function LC.current_exe() return build_exe(current_link()) end
   LC.build_dir, LC.build_exe = build_dir, build_exe
@@ -1008,7 +1015,7 @@ do
     local r = Proc.run({ bin, "--clean", "--headless", "--version" },
       { text = true, env = { NVIM_APPNAME = "longhand-probe" } })
     local v = (r.stdout or ""):match("NVIM (v%d+%.%d+%.%d+)")
-    rm(nvim_dirs("longhand-probe").state)   -- every Neovim start leaves an empty log directory
+    rm(Platform.nvim_dirs("longhand-probe").state)   -- every Neovim start leaves an empty log directory
     return r.code == 0 and (tag == nil or v == tag)
   end
 
@@ -1032,7 +1039,7 @@ do
       local r = Proc.run(Proc.curl("-o", file, url), { text = true })
       if r.code ~= 0 then
         rm(tmp); os.remove(file)
-        fail("download failed: " .. url .. "\n    " .. vim.trim(r.stderr or "") .. "\n    " .. NET_HINT)
+        fail("download failed: " .. url .. "\n    " .. vim.trim(r.stderr or "") .. "\n    " .. Platform.NET_HINT)
       end
     else
       file = LC.archive
@@ -1096,10 +1103,10 @@ do
     if not vim.wait(20000, function() return result ~= nil end, 50) then
       if not (not IS_WIN and pcall(uv.kill, -job.pid, "sigkill")) then pcall(job.kill, job, "sigkill") end
       vim.wait(2000, function() return result ~= nil end, 50)
-      fail(("no answer from %s in 20 s. %s"):format(url, NET_HINT))
+      fail(("no answer from %s in 20 s. %s"):format(url, Platform.NET_HINT))
     end
     if result.code ~= 0 then
-      fail(("cannot list the tags of %s: %s\n    %s"):format(url, vim.trim(result.stderr or ""), NET_HINT))
+      fail(("cannot list the tags of %s: %s\n    %s"):format(url, vim.trim(result.stderr or ""), Platform.NET_HINT))
     end
     return result.stdout or ""
   end
@@ -1257,7 +1264,7 @@ do
   -- System prerequisites (installer) ------------------------------------------------------
   local function have_cc()
     return exe("cc") or exe("gcc") or exe("clang") or exe("cl")
-      or (LLVM_BIN ~= nil and exe(joinpath(LLVM_BIN, "clang.exe")))   -- winget's LLVM, off PATH
+      or (Platform.LLVM_BIN ~= nil and exe(joinpath(Platform.LLVM_BIN, "clang.exe")))   -- winget's LLVM, off PATH
   end
   local function python() return exe("python3") and "python3" or (exe("python") and "python") or nil end
   local function have_venv()
@@ -1342,10 +1349,10 @@ do
 
   -- The first `nvim` on a PATH string that is not ours.
   local function shadowing(path_string, ours_dir)
-    for d in vim.gsplit(path_string or "", PATH_SEP, { plain = true }) do
+    for d in vim.gsplit(path_string or "", Platform.PATH_SEP, { plain = true }) do
       if d ~= "" then
         if same_path(d, ours_dir) then return nil end
-        local cand = joinpath(d, "nvim" .. EXE)
+        local cand = joinpath(d, "nvim" .. Platform.EXE)
         if vim.fn.executable(cand) == 1 then return cand end
       end
     end
@@ -1448,7 +1455,7 @@ do
     local notes = {}
     local function note(level, text) notes[#notes + 1] = { level, text } end
     if IS_WIN then
-      local entry = ENTRY:gsub("/", "\\")
+      local entry = Platform.ENTRY:gsub("/", "\\")
       local user = win_path("User")
       if not vim.iter(vim.split(user, ";", { plain = true })):any(function(d) return same_path(d, entry) end) then
         win_path_set(entry .. (user ~= "" and (";" .. user) or ""))
@@ -1460,16 +1467,16 @@ do
         -- Windows searches the system PATH before the user PATH, and changing
         -- the system PATH needs administrator rights, so only explain.
         note("warn", "If you do not need that Neovim, remove it (winget installs it as Neovim.Neovim) and open a new terminal;")
-        note("warn", "otherwise start Longhand by its full path: " .. joinpath(ENTRY, "nvim.exe"))
+        note("warn", "otherwise start Longhand by its full path: " .. joinpath(Platform.ENTRY, "nvim.exe"))
       else
         note("say", "If `nvim` is not found in this window, open a new terminal: the user PATH changed.")
       end
       return notes
     end
-    if not lexists(ENTRY) then
-      vim.fn.mkdir(BIN_DIR, "p")
-      make_link(joinpath(DIR.opt, "current", "bin", "nvim"), ENTRY)
-      pending[#pending + 1] = { "install.tsv", "entry", ENTRY }
+    if not lexists(Platform.ENTRY) then
+      vim.fn.mkdir(Platform.BIN_DIR, "p")
+      make_link(joinpath(DIR.opt, "current", "bin", "nvim"), Platform.ENTRY)
+      pending[#pending + 1] = { "install.tsv", "entry", Platform.ENTRY }
     end
     -- Whether new shells find ~/.local/bin, judged by the login shell itself
     -- for each kind (macOS has only logins); where one does not, add RC_LINE
@@ -1477,7 +1484,7 @@ do
     local sh, name = login_shell()
     local kinds = OS == "mac" and { "login" } or { "login", "terminal" }
     local function on_path(p)
-      return p and vim.iter(vim.split(p, ":", { plain = true })):any(function(d) return same_path(d, BIN_DIR) end)
+      return p and vim.iter(vim.split(p, ":", { plain = true })):any(function(d) return same_path(d, Platform.BIN_DIR) end)
     end
     local paths = {}
     for _, k in ipairs(kinds) do paths[k] = sh ~= "" and shell_path(sh, k) or nil end
@@ -1498,18 +1505,18 @@ do
     -- Report what a new login will run when the user types `nvim`; a desktop
     -- terminal that still lacks it (bash without ~/.bashrc) needs a new login.
     local path = paths.login
-    if path and on_path(path) and not shadowing(path, BIN_DIR) and paths.terminal and not on_path(paths.terminal) then
+    if path and on_path(path) and not shadowing(path, Platform.BIN_DIR) and paths.terminal and not on_path(paths.terminal) then
       note("say", "Log out and back in so that `nvim` starts Longhand in every terminal.")
     elseif not path then
-      note("say", "Could not ask " .. (sh ~= "" and sh or "your shell") .. " for its PATH. Make sure ~/.local/bin is on it, or start " .. ENTRY)
+      note("say", "Could not ask " .. (sh ~= "" and sh or "your shell") .. " for its PATH. Make sure ~/.local/bin is on it, or start " .. Platform.ENTRY)
     elseif not on_path(path) then
       if name == "fish" then
         note("warn", "~/.local/bin is not on fish's PATH. Run once:  fish_add_path ~/.local/bin")
       else
-        note("warn", ("~/.local/bin is not on %s's PATH. Add it in your shell's startup file, or start %s"):format(name, ENTRY))
+        note("warn", ("~/.local/bin is not on %s's PATH. Add it in your shell's startup file, or start %s"):format(name, Platform.ENTRY))
       end
-    elseif shadowing(path, BIN_DIR) then
-      note("warn", shadowing(path, BIN_DIR) .. " comes before ~/.local/bin on PATH; reorder PATH or start " .. ENTRY)
+    elseif shadowing(path, Platform.BIN_DIR) then
+      note("warn", shadowing(path, Platform.BIN_DIR) .. " comes before ~/.local/bin on PATH; reorder PATH or start " .. Platform.ENTRY)
     else
       -- This shell still has the PATH and command cache it started with.
       note("say", "Open a new terminal, or run:  exec $SHELL -l   so that `nvim` starts Longhand.")
@@ -1574,7 +1581,7 @@ do
       end
       return M
     end
-    for _, r in ipairs(read_records("install.tsv")) do
+    for _, r in ipairs(Platform.read_records("install.tsv")) do
       M[r[1]] = M[r[1]] or {}
       table.insert(M[r[1]], r[2])
     end
@@ -1600,7 +1607,7 @@ do
     -- start (its log); for those, a birth within the last seconds counts.
     local by_log = { [joinpath(HOME, ".local")] = true, [vim.fs.dirname(DIR.state)] = true }
     for _, d in ipairs({ joinpath(HOME, ".config"), joinpath(HOME, ".local"), joinpath(HOME, ".local", "share"),
-      vim.fs.dirname(DIR.state), joinpath(HOME, ".cache"), BIN_DIR, joinpath(HOME, ".local", "opt"), DIR.opt }) do
+      vim.fs.dirname(DIR.state), joinpath(HOME, ".cache"), Platform.BIN_DIR, joinpath(HOME, ".local", "opt"), DIR.opt }) do
       local st = uv.fs_stat(d)
       if not st or (by_log[d] and born(st) >= LC.started - 5) then list[#list + 1] = d end
     end
@@ -1769,7 +1776,7 @@ do
   local function release_text(tag)
     local url = ("%s/%s/%s/init.lua"):format(SETTINGS.github_raw, SETTINGS.repo, tag)
     local r = Proc.run(Proc.curl(url), { text = true })
-    if r.code ~= 0 then return nil, url .. ": " .. vim.trim(r.stderr or "") .. "\n    " .. NET_HINT end
+    if r.code ~= 0 then return nil, url .. ": " .. vim.trim(r.stderr or "") .. "\n    " .. Platform.NET_HINT end
     return norm(r.stdout)
   end
 
@@ -1936,7 +1943,7 @@ do
     local src = vim.fs.normalize(vim.fn.fnamemodify(_G.arg[0], ":p"))
     local text = norm(read_file(src) or fail("cannot read " .. src))
     local lk = LC.lock_from_text(text) or fail(src .. " has no LOCK block; is it a Longhand init.lua?")
-    LC.say(("Longhand · Neovim %s · %s/%s"):format(lk.neovim, OS, ARCH))
+    LC.say(("Longhand · Neovim %s · %s/%s"):format(lk.neovim, OS, Platform.ARCH))
     -- Already installed, and this is another file than the live generation:
     -- installing it replaces that generation as it is, with nothing merged.
     -- Say so loudly and ask (--yes: go on), before anything is touched.
@@ -1959,8 +1966,8 @@ do
     LC.say("Ctrl+C cancels at any point and puts everything back.")
 
     -- 1. Look before touching anything.
-    if not IS_WIN and lexists(ENTRY) and not link_points_to(ENTRY, joinpath(DIR.opt, "current", "bin", "nvim")) then
-      fail(ENTRY .. " already exists and is not Longhand's. Move it aside, then run this again.")
+    if not IS_WIN and lexists(Platform.ENTRY) and not link_points_to(Platform.ENTRY, joinpath(DIR.opt, "current", "bin", "nvim")) then
+      fail(Platform.ENTRY .. " already exists and is not Longhand's. Move it aside, then run this again.")
     end
     local created = new_parents()
     local pending = {}   -- records, written once the data directory is ours
@@ -2010,7 +2017,7 @@ do
       local name = LC.gen_add(text)
       LC.switch(name)
       keep_scripts(src)
-      for _, r in ipairs(pending) do record(unpack(r)) end
+      for _, r in ipairs(pending) do Platform.record(unpack(r)) end
       LC.history("import", name)
       LC.sync_here()
       end_journal()
@@ -2097,9 +2104,9 @@ do
     local name = LC.gen_add(text)
     keep_scripts(src)
     json_write(FILE.lockfile, lk.plugins)
-    for _, d in ipairs(backups) do record("install.tsv", "backup", d) end
+    for _, d in ipairs(backups) do Platform.record("install.tsv", "backup", d) end
     table.sort(created)
-    for _, d in ipairs(vim.fn.uniq(created)) do record("install.tsv", "created-dir", d) end
+    for _, d in ipairs(vim.fn.uniq(created)) do Platform.record("install.tsv", "created-dir", d) end
 
     -- 7. Make `nvim` start our Neovim. Undone from the rows `pending` holds by
     --    then, exactly as an uninstall undoes them from install.tsv.
@@ -2126,7 +2133,7 @@ do
       pending[#pending + 1] = { "install.tsv", "git-editor", cur.code == 0 and vim.trim(cur.stdout) or "<unset>" }
       Proc.run({ "git", "config", "--global", "core.editor", "nvim" })
     end
-    for _, r in ipairs(pending) do record(unpack(r)) end
+    for _, r in ipairs(pending) do Platform.record(unpack(r)) end
     LC.history("install", name)
 
     -- 9. Plugins and the command-line tools, installed by the pinned Neovim itself.
@@ -2143,7 +2150,7 @@ do
   -- Uninstall ------------------------------------------------------------------------------
   -- The real work, done by a Neovim that is not using these directories.
   function LC.uninstall(o)
-    if o.target then relocate(o.target) end
+    if o.target then Platform.relocate(o.target) end
     if o.wait_pid then
       while uv.kill(o.wait_pid, 0) == 0 do uv.sleep(200) end
     end
@@ -2153,9 +2160,9 @@ do
 
     -- Read every record first: their directory is about to move.
     local M = manifest()
-    local links = read_records("clangd-links.tsv")
-    local excludes = read_records("git-excludes.tsv")
-    local packages = read_records("system-packages.tsv")
+    local links = Platform.read_records("clangd-links.tsv")
+    local excludes = Platform.read_records("git-excludes.tsv")
+    local packages = Platform.read_records("system-packages.tsv")
 
     -- 1. Changes inside projects: clangd index links, .git/info/exclude lines.
     for _, r in ipairs(links) do
@@ -2205,7 +2212,7 @@ do
 
     -- 6. Our Neovim, then empty parents created by the install.
     pcall(rm, DIR.opt)
-    for _, d in pairs(nvim_dirs("longhand-uninstall")) do pcall(rm, d) end   -- this process's own log
+    for _, d in pairs(Platform.nvim_dirs("longhand-uninstall")) do pcall(rm, d) end   -- this process's own log
     local dirs = M["created-dir"] or {}
     table.sort(dirs, function(a, b) return #a > #b end)
     for _ = 1, 2 do for _, d in ipairs(dirs) do uv.fs_rmdir(d) end end
@@ -2256,7 +2263,7 @@ do
     end
     local log = joinpath(tmp, "uninstall.log")
     local args = { "--clean", "-l", script, "uninstall", "--relocated", "--yes", keep and "--keep-state" or "--discard-state",
-      "--target", APPNAME, "--log", log }
+      "--target", Platform.APPNAME, "--log", log }
     local env = { NVIM_APPNAME = "longhand-uninstall" }
     if from_editor or IS_WIN then
       vim.list_extend(args, { "--wait-pid", tostring(uv.os_getpid()) })
@@ -2273,7 +2280,7 @@ end
 -- ── Script mode ends here ────────────────────────────────────────────────────
 -- `nvim -l init.lua <command>` runs the command and leaves before any editor
 -- code (options, plugins, UI) is touched. A normal start has no arg[0].
-if SCRIPT then
+if Platform.SCRIPT then
   local HELP = [[
 Longhand — script commands (README.md is the full guide)
 
@@ -2385,10 +2392,10 @@ local function path_add(dir, prepend)
   if not dir or vim.fn.isdirectory(dir) == 0 then return end
   local entry = IS_WIN and (dir:gsub("/", "\\")) or dir
   local current = vim.env.PATH or ""
-  for e in vim.gsplit(current, PATH_SEP, { plain = true }) do
+  for e in vim.gsplit(current, Platform.PATH_SEP, { plain = true }) do
     if e == entry then return end
   end
-  vim.env.PATH = prepend and (entry .. PATH_SEP .. current) or (current .. PATH_SEP .. entry)
+  vim.env.PATH = prepend and (entry .. Platform.PATH_SEP .. current) or (current .. Platform.PATH_SEP .. entry)
 end
 
 -- Package managers love to scribble caches into $HOME. Keep the ones Mason
@@ -2412,7 +2419,7 @@ path_add(DIR.bin)   -- appended: a tool you installed yourself always wins
 -- Windows: winget's LLVM leaves clang off PATH (see LLVM_BIN). Parsers and
 -- other C builds need a compiler, so add it for this Neovim only, and only
 -- when no compiler is reachable already.
-if LLVM_BIN and not (exe("clang") or exe("gcc") or exe("cl")) then path_add(LLVM_BIN) end
+if Platform.LLVM_BIN and not (exe("clang") or exe("gcc") or exe("cl")) then path_add(Platform.LLVM_BIN) end
 
 -- ============================================================================
 -- 5. Editor options — display, editing, indentation, clipboard
@@ -2633,7 +2640,7 @@ package.preload["longhand.keys"] = function()
         end
       end
     end
-    for _, p in ipairs(KEY_PROBLEMS) do settings_problem(p) end
+    for _, p in ipairs(KEY_PROBLEMS) do Platform.settings_problem(p) end
   end
   return { ACTION = ACTION, KEY_PROBLEMS = KEY_PROBLEMS, as_list = as_list, bind = bind, blink_keys = blink_keys, keys_of = keys_of, keytext = keytext, lazy_keys = lazy_keys, typed = typed }
 end
@@ -3534,7 +3541,7 @@ package.preload["longhand.provision"] = function()
         if idx == 1 then
           float_term(cmd, "Installing " .. key, function(code)
             if code == 0 and dep:ok() then
-              record("system-packages.tsv", OS, dep.apt or key, cmd)
+              Platform.record("system-packages.tsv", OS, dep.apt or key, cmd)
               notify("Installed " .. dep.what .. ".")
               done(true)
             else
@@ -3584,7 +3591,7 @@ package.preload["longhand.provision"] = function()
   -- ---------------------------------------------------------------------------
   -- 9c. Portable command-line tools (fuzzy finding and grepping)
   -- ---------------------------------------------------------------------------
-  local PLATFORM = OS .. "_" .. ARCH
+  local PLATFORM = OS .. "_" .. Platform.ARCH
   local PORTABLE = {
     rg = {
       repo = "BurntSushi/ripgrep", pin = "14.1.1", tag = function(v) return v end,
@@ -3628,9 +3635,9 @@ package.preload["longhand.provision"] = function()
             busy(name, false)
             return done(false, why)
           end
-          local found = vim.fs.find(name .. EXE, { path = tmp, type = "file", limit = 1 })[1]
+          local found = vim.fs.find(name .. Platform.EXE, { path = tmp, type = "file", limit = 1 })[1]
           if found then
-            local target = joinpath(DIR.bin, name .. EXE)
+            local target = joinpath(DIR.bin, name .. Platform.EXE)
             os.remove(target)
             uv.fs_rename(found, target)
             uv.fs_chmod(target, 493)   -- 0755
@@ -3662,7 +3669,7 @@ package.preload["longhand.provision"] = function()
   -- unpacked into the sandbox and put on PATH for this Neovim only.
   local NODE_DIR = joinpath(DIR.runtimes, "node")
   local NODE_BIN = IS_WIN and NODE_DIR or joinpath(NODE_DIR, "bin")
-  if vim.fn.executable(joinpath(NODE_BIN, "node" .. EXE)) == 1 then path_add(NODE_BIN, true) end
+  if vim.fn.executable(joinpath(NODE_BIN, "node" .. Platform.EXE)) == 1 then path_add(NODE_BIN, true) end
 
   local function ensure_node(cb)
     local major = cmd_major_version({ "node", "--version" }, "^v(%d+)")
@@ -3699,7 +3706,7 @@ package.preload["longhand.provision"] = function()
   local JDK_DIR = joinpath(DIR.runtimes, "jdk21")
   local function jdk_home_from(dir)
     local home = OS == "mac" and joinpath(dir, "Contents", "Home") or dir
-    return vim.fn.executable(joinpath(home, "bin", "java" .. EXE)) == 1 and home or nil
+    return vim.fn.executable(joinpath(home, "bin", "java" .. Platform.EXE)) == 1 and home or nil
   end
   local function java_major(java)
     return cmd_major_version({ java, "-version" }, 'version "1%.(%d+)') -- 1.8 style
@@ -3710,7 +3717,7 @@ package.preload["longhand.provision"] = function()
   -- Returns found (boolean) and the JAVA_HOME to hand to jdtls (nil = PATH's java).
   local function jdk21_local()
     local jh = vim.env.JAVA_HOME
-    if jh and (java_major(joinpath(jh, "bin", "java" .. EXE)) or 0) >= 21 then return true, jh end
+    if jh and (java_major(joinpath(jh, "bin", "java" .. Platform.EXE)) or 0) >= 21 then return true, jh end
     local home = jdk_home_from(JDK_DIR)
     if home then return true, home end
     if (java_major("java") or 0) >= 21 then return true, nil end
@@ -3725,7 +3732,7 @@ package.preload["longhand.provision"] = function()
       busy("jdk21", true)
       local os_name = ({ linux = "linux", mac = "mac", win = "windows" })[OS]
       local url = ("%s/v3/binary/latest/21/ga/%s/%s/jdk/hotspot/normal/eclipse"):format(
-        SETTINGS.adoptium_api, os_name, ARCH == "arm64" and "aarch64" or "x64")
+        SETTINGS.adoptium_api, os_name, Platform.ARCH == "arm64" and "aarch64" or "x64")
       download_and_extract(url, JDK_DIR, { strip = 1, name = IS_WIN and "jdk21.zip" or "jdk21.tar.gz" }, function(ok, why)
         busy("jdk21", false)
         local h = ok and jdk_home_from(JDK_DIR) or nil
@@ -3739,7 +3746,7 @@ package.preload["longhand.provision"] = function()
     if not java_home then return {} end
     return { cmd_env = {
       JAVA_HOME = java_home,
-      PATH = joinpath(java_home, "bin") .. PATH_SEP .. (vim.env.PATH or ""),
+      PATH = joinpath(java_home, "bin") .. Platform.PATH_SEP .. (vim.env.PATH or ""),
     } }
   end
 
@@ -4200,7 +4207,7 @@ package.preload["longhand.lsp"] = function()
     if not f then return end
     f:write((content ~= "" and not content:match("\n$")) and "\n" or "", pattern, "\n")
     f:close()
-    record("git-excludes.tsv", exclude, pattern)
+    Platform.record("git-excludes.tsv", exclude, pattern)
   end
 
   local function clangd_link_cache(root)
@@ -4219,7 +4226,7 @@ package.preload["longhand.lsp"] = function()
     vim.fn.mkdir(target, "p")
     -- dir/junction only matter on Windows, where a junction needs no admin rights.
     if uv.fs_symlink(target, link, { dir = true, junction = true }) then
-      record("clangd-links.tsv", link, target)
+      Platform.record("clangd-links.tsv", link, target)
       git_exclude(root, ".cache")   -- no trailing slash: to git a symlink is a file
     end
   end
@@ -5097,7 +5104,7 @@ package.preload["longhand.snippets"] = function()
           list[#list + 1] = snip
           if trig == "filehdr" then file_headers[ft] = { snip = snip, last = text:match("[^\n]*$") } end
         else
-          settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
+          Platform.settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
         end
       end
       ls.add_snippets(ft, list)
@@ -7062,7 +7069,7 @@ package.preload["longhand.commands"] = function()
     local L = {}
     local function add(s) L[#L + 1] = s end
     local function mark(ok) return ok and "✓" or "✗" end
-    add(("Longhand %s doctor — Neovim %s · %s/%s · %s"):format(LOCK.release or "(no release)", LC.running_tag(), OS, ARCH, vim.v.progpath))
+    add(("Longhand %s doctor — Neovim %s · %s/%s · %s"):format(LOCK.release or "(no release)", LC.running_tag(), OS, Platform.ARCH, vim.v.progpath))
     add("")
     local state, why = generation_state()
     add("Generation")
@@ -7072,7 +7079,7 @@ package.preload["longhand.commands"] = function()
     add(("  in effect  %s   (%d stored; :Longhand switch lists them)"):format(LC.gen_current() or "none", #LC.gen_list()))
     add(("  LOCK       Neovim %s · %d plugins · pinned %s"):format(
       LOCK.neovim, vim.tbl_count(LOCK.plugins), LOCK.pinned ~= "" and LOCK.pinned or "never"))
-    local hist = read_records("history.tsv")
+    local hist = Platform.read_records("history.tsv")
     if #hist > 0 then
       add("  history")
       for i = math.max(1, #hist - 4), #hist do add(("    %s  %-8s %s"):format(hist[i][1], hist[i][2], hist[i][3] or "")) end
@@ -7193,9 +7200,9 @@ package.preload["longhand.commands"] = function()
       end
     end
     add("")
-    local links = read_records("clangd-links.tsv")
+    local links = Platform.read_records("clangd-links.tsv")
     add(("clangd index links: %d (each <project>/.cache → %s)"):format(#links, DIR.clangd))
-    local pkgs = read_records("system-packages.tsv")
+    local pkgs = Platform.read_records("system-packages.tsv")
     if #pkgs > 0 then
       add("System packages installed through Longhand (kept on uninstall):")
       for _, p in ipairs(pkgs) do add("  " .. p[2] .. "   (" .. p[3] .. ")") end
