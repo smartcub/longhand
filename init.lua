@@ -538,15 +538,18 @@ local KEYS = {
 -- ============================================================================
 -- 2. Platform
 -- ============================================================================
--- Pure facts and helpers: nothing here writes to disk, because the installer
--- must look around before it is allowed to touch anything.
+-- Pure facts and helpers: nothing here writes to disk when it runs, because
+-- the installer must look around before it is allowed to touch anything
+-- (longhand.fs at the end only defines how files are written).
 local uv = vim.uv
-local uname = uv.os_uname()
-
-local OS = (uname.sysname == "Darwin" and "mac")
-  or (uname.sysname:find("Windows") and "win")
-  or "linux"
-local ARCH = (uname.machine:find("arm64") or uname.machine:find("aarch64")) and "arm64" or "x64"
+local OS, ARCH
+do
+  local uname = uv.os_uname()
+  OS = (uname.sysname == "Darwin" and "mac")
+    or (uname.sysname:find("Windows") and "win")
+    or "linux"
+  ARCH = (uname.machine:find("arm64") or uname.machine:find("aarch64")) and "arm64" or "x64"
+end
 local IS_WIN = OS == "win"
 local PATH_SEP = IS_WIN and ";" or ":"
 local EXE = IS_WIN and ".exe" or ""
@@ -695,6 +698,88 @@ do
   end
 end
 
+-- Files: read, write (atomically where a half-written file would hurt), move,
+-- remove, links. Section 3 and the editor both use these; a failure raises
+-- an error without file:line, which the caller shows (error(msg, 0)).
+package.preload["longhand.fs"] = function()
+  local function fail(msg) error(msg, 0) end
+  local function lexists(p) return uv.fs_lstat(p) ~= nil end
+  local function is_dir(p) local st = uv.fs_stat(p); return st ~= nil and st.type == "directory" end
+  local function is_link(p) local st = uv.fs_lstat(p); return st ~= nil and st.type == "link" end
+  local function norm(s) return (tostring(s or ""):gsub("\r\n", "\n")) end
+  local function read_file(p)
+    local f = io.open(p, "rb")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+  end
+  local function write_file(p, s)
+    vim.fn.mkdir(vim.fs.dirname(p), "p")
+    local f = io.open(p, "wb")
+    if not f then fail("cannot write " .. p) end
+    f:write(s)
+    f:close()
+  end
+  -- Replace a file in one step: a crash halfway leaves the old file intact.
+  local function write_atomic(p, s)
+    local tmp = p .. ".tmp"
+    write_file(tmp, s)
+    -- A rename within one directory is atomic: readers see the old file or
+    -- the new one, never half of each. libuv calls return nil, err on failure.
+    local ok, err = uv.fs_rename(tmp, p)
+    if not ok then fail("cannot replace " .. p .. ": " .. tostring(err)) end
+  end
+  -- delete(p, "rf"): recursive and forced, like rm -rf; never follows links.
+  local function rm(p) if lexists(p) then vim.fn.delete(p, "rf") end end
+  local function mv(a, b)
+    local ok, err = uv.fs_rename(a, b)
+    if not ok then fail(("cannot move %s to %s: %s"):format(a, b, tostring(err))) end
+  end
+  local function same_path(a, b)
+    a, b = vim.fs.normalize(a or ""), vim.fs.normalize(b or "")
+    if IS_WIN then a, b = a:lower(), b:lower() end
+    return a == b
+  end
+  -- A symlink on Unix, a directory junction on Windows (no admin rights needed).
+  local function make_link(target, link)
+    local ok, err = uv.fs_symlink(target, link, { dir = true, junction = true })
+    if not ok then fail(("cannot link %s -> %s: %s"):format(link, target, tostring(err))) end
+  end
+  local function remove_link(p)
+    if not is_link(p) then return end
+    -- A Windows junction is removed like an empty directory (rmdir), a Unix
+    -- symlink like a file (unlink). Neither touches what the link points to.
+    if not (IS_WIN and uv.fs_rmdir(p)) then uv.fs_unlink(p) end
+  end
+  local function link_points_to(link, target)
+    return is_link(link) and same_path(uv.fs_readlink(link), target)
+  end
+  local function json_read(p)
+    local s = read_file(p)
+    if not s then return nil end
+    local ok, t = pcall(vim.json.decode, s)
+    return ok and t or nil
+  end
+  -- State files (pending.json, candidate.json): never half written.
+  local function json_write(p, t) write_atomic(p, vim.json.encode(t)) end
+  -- A whole directory tree, for the uninstaller's private copy of Neovim.
+  local function copy_tree(src, dst)
+    vim.fn.mkdir(dst, "p")
+    for name, kind in vim.fs.dir(src) do
+      local a, b = joinpath(src, name), joinpath(dst, name)
+      if kind == "directory" then copy_tree(a, b) else uv.fs_copyfile(a, b) end
+    end
+  end
+  return {
+    lexists = lexists, is_dir = is_dir, is_link = is_link, norm = norm, read_file = read_file,
+    write_file = write_file, write_atomic = write_atomic, rm = rm, mv = mv, same_path = same_path,
+    make_link = make_link, remove_link = remove_link, link_points_to = link_points_to,
+    json_read = json_read, json_write = json_write, copy_tree = copy_tree,
+  }
+end
+local Fs = require("longhand.fs")
+
 -- ============================================================================
 -- 3. Lifecycle — install, uninstall and generations
 -- ============================================================================
@@ -762,77 +847,11 @@ do
     return reply:match("^%s*[yY]") ~= nil
   end
 
-  -- Files -------------------------------------------------------------------------
-  local function lexists(p) return uv.fs_lstat(p) ~= nil end
-  local function is_dir(p) local st = uv.fs_stat(p); return st ~= nil and st.type == "directory" end
-  local function is_link(p) local st = uv.fs_lstat(p); return st ~= nil and st.type == "link" end
-  local function norm(s) return (tostring(s or ""):gsub("\r\n", "\n")) end
-  local function read_file(p)
-    local f = io.open(p, "rb")
-    if not f then return nil end
-    local s = f:read("*a")
-    f:close()
-    return s
-  end
-  local function write_file(p, s)
-    vim.fn.mkdir(vim.fs.dirname(p), "p")
-    local f = io.open(p, "wb")
-    if not f then fail("cannot write " .. p) end
-    f:write(s)
-    f:close()
-  end
-  -- Replace a file in one step: a crash halfway leaves the old file intact.
-  local function write_atomic(p, s)
-    local tmp = p .. ".tmp"
-    write_file(tmp, s)
-    -- A rename within one directory is atomic: readers see the old file or
-    -- the new one, never half of each. libuv calls return nil, err on failure.
-    local ok, err = uv.fs_rename(tmp, p)
-    if not ok then fail("cannot replace " .. p .. ": " .. tostring(err)) end
-  end
-  -- delete(p, "rf"): recursive and forced, like rm -rf; never follows links.
-  local function rm(p) if lexists(p) then vim.fn.delete(p, "rf") end end
-  local function mv(a, b)
-    local ok, err = uv.fs_rename(a, b)
-    if not ok then fail(("cannot move %s to %s: %s"):format(a, b, tostring(err))) end
-  end
-  local function same_path(a, b)
-    a, b = vim.fs.normalize(a or ""), vim.fs.normalize(b or "")
-    if IS_WIN then a, b = a:lower(), b:lower() end
-    return a == b
-  end
-  -- A symlink on Unix, a directory junction on Windows (no admin rights needed).
-  local function make_link(target, link)
-    local ok, err = uv.fs_symlink(target, link, { dir = true, junction = true })
-    if not ok then fail(("cannot link %s -> %s: %s"):format(link, target, tostring(err))) end
-  end
-  local function remove_link(p)
-    if not is_link(p) then return end
-    -- A Windows junction is removed like an empty directory (rmdir), a Unix
-    -- symlink like a file (unlink). Neither touches what the link points to.
-    if not (IS_WIN and uv.fs_rmdir(p)) then uv.fs_unlink(p) end
-  end
-  local function link_points_to(link, target)
-    return is_link(link) and same_path(uv.fs_readlink(link), target)
-  end
-  local function json_read(p)
-    local s = read_file(p)
-    if not s then return nil end
-    local ok, t = pcall(vim.json.decode, s)
-    return ok and t or nil
-  end
-  local function json_write(p, t) write_file(p, vim.json.encode(t)) end
-  -- A whole directory tree, for the uninstaller's private copy of Neovim.
-  local function copy_tree(src, dst)
-    vim.fn.mkdir(dst, "p")
-    for name, kind in vim.fs.dir(src) do
-      local a, b = joinpath(src, name), joinpath(dst, name)
-      if kind == "directory" then copy_tree(a, b) else uv.fs_copyfile(a, b) end
-    end
-  end
-
-  LC.lexists, LC.is_dir, LC.norm, LC.read_file, LC.write_file = lexists, is_dir, norm, read_file, write_file
-  LC.write_atomic, LC.rm, LC.json_read, LC.json_write, LC.same_path = write_atomic, rm, json_read, json_write, same_path
+  -- Files: section 2 (longhand.fs) -------------------------------------------------
+  local lexists, is_dir, is_link, norm, read_file = Fs.lexists, Fs.is_dir, Fs.is_link, Fs.norm, Fs.read_file
+  local write_file, write_atomic, rm, mv, same_path = Fs.write_file, Fs.write_atomic, Fs.rm, Fs.mv, Fs.same_path
+  local make_link, remove_link, link_points_to = Fs.make_link, Fs.remove_link, Fs.link_points_to
+  local json_read, json_write, copy_tree = Fs.json_read, Fs.json_write, Fs.copy_tree
 
   -- Processes ---------------------------------------------------------------------
   -- The full environment plus a few overrides, as uv.spawn wants it.
@@ -1112,7 +1131,7 @@ do
       name = ("%s_nvim-%s.lua"):format(os.date("%Y%m%d-%H%M%S"), lk.neovim or "unknown")
       write_file(gen_path(name), text)
     end
-    write_file(joinpath(DIR.records, "generation"), name .. "\n")
+    write_atomic(joinpath(DIR.records, "generation"), name .. "\n")
     return name
   end
   LC.gen_find, LC.gen_path = gen_find, gen_path
@@ -1140,7 +1159,7 @@ do
     LC.set_current(lk.neovim)
     write_atomic(FILE.init, text)
     json_write(FILE.lockfile, lk.plugins)
-    write_file(joinpath(DIR.records, "generation"), name .. "\n")
+    write_atomic(joinpath(DIR.records, "generation"), name .. "\n")
     os.remove(FILE.candidate)
     if before ~= lk.neovim then   -- parsers are compiled against one Neovim's ABI
       local p = json_read(FILE.pending) or {}
@@ -2010,7 +2029,7 @@ do
     --    here is inside directories step 4's undo deletes.
     on_undo("Longhand's own files", snapshot_files())
     keep_rejected(read_file(FILE.init))
-    write_file(FILE.init, text)
+    write_atomic(FILE.init, text)
     write_file(FILE.marker, "Longhand\n")
     os.remove(FILE.candidate)
     local name = LC.gen_add(text)
@@ -2257,7 +2276,7 @@ full path, so an older `nvim` earlier on PATH plays no part (Windows:
       LC.update(o)
     elseif o.cmd == "uninstall" then
       if o.relocated then return LC.uninstall(o) end   -- the handed-over half
-      if not LC.lexists(FILE.marker) then LC.fail("Longhand is not installed in " .. DIR.config) end
+      if not Fs.lexists(FILE.marker) then LC.fail("Longhand is not installed in " .. DIR.config) end
       local keep = o.keep
       if keep == nil then
         keep = LC.ask("Keep Longhand's state (plugins, tools, generations) in " .. DIR.trash .. " for a later install?", true)
@@ -5501,12 +5520,12 @@ package.preload["longhand.plugins"] = function()
         -- Eclipse formatter settings). <leader>cf formats by hand without limits.
         local function has_key(json_key)
           return function(path)
-            local ok, data = pcall(vim.json.decode, LC.read_file(path) or "")
+            local ok, data = pcall(vim.json.decode, Fs.read_file(path) or "")
             return ok and type(data) == "table" and data[json_key] ~= nil
           end
         end
         local function has_section(section)
-          return function(path) return (LC.read_file(path) or ""):find(section, 1, true) ~= nil end
+          return function(path) return (Fs.read_file(path) or ""):find(section, 1, true) ~= nil end
         end
         local RUFF = { names = { "ruff.toml", ".ruff.toml" }, probe = { ["pyproject.toml"] = has_section("[tool.ruff") } }
         local ON_SAVE = {
@@ -5534,7 +5553,7 @@ package.preload["longhand.plugins"] = function()
             -- vim.fs.parents(dir) yields the folders above dir, nearest first.
             for _, d in ipairs(vim.list_extend({ dir }, vim.iter(vim.fs.parents(dir)):totable())) do
               for _, rel in ipairs(rule.paths) do
-                if LC.lexists(joinpath(d, rel)) then return true end
+                if Fs.lexists(joinpath(d, rel)) then return true end
               end
             end
           end
@@ -5849,7 +5868,7 @@ package.preload["longhand.plugins"] = function()
 
   -- lazy.nvim reads plugin versions from a lockfile; ours is written from the
   -- LOCK table (installer, :Longhand switch), and lazy keeps it current afterwards.
-  if not uv.fs_stat(FILE.lockfile) then LC.json_write(FILE.lockfile, LOCK.plugins) end
+  if not uv.fs_stat(FILE.lockfile) then Fs.json_write(FILE.lockfile, LOCK.plugins) end
 
   -- Hand every spec to lazy.nvim: it installs what is missing (at the
   -- lockfile's commits) and loads each plugin at the moment its spec names.
@@ -6248,13 +6267,13 @@ package.preload["longhand.commands"] = function()
     return {
       pinned = os.date("%Y-%m-%d %H:%M"),
       neovim = LC.running_tag(),
-      plugins = LC.json_read(FILE.lockfile) or {},
+      plugins = Fs.json_read(FILE.lockfile) or {},
     }
   end
 
   -- "pinned", "modified" or "candidate", with the reasons.
   local function generation_state()
-    local cand = LC.json_read(FILE.candidate)
+    local cand = Fs.json_read(FILE.candidate)
     if cand then
       -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
       -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
@@ -6271,14 +6290,14 @@ package.preload["longhand.commands"] = function()
     local gen = LC.gen_current()
     if not gen then
       why[#why + 1] = "no generation stored yet (install with `nvim -l init.lua install`, or :Longhand pin)"
-    elseif LC.gen_text(gen) ~= LC.norm(LC.read_file(FILE.init)) then
+    elseif LC.gen_text(gen) ~= Fs.norm(Fs.read_file(FILE.init)) then
       why[#why + 1] = "init.lua was edited since generation " .. gen
     end
     if LC.running_tag() ~= LOCK.neovim then
       why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
     end
     refresh_lockfile()   -- compare what is declared and checked out, not a stale file
-    local lf, moved = LC.json_read(FILE.lockfile) or {}, 0
+    local lf, moved = Fs.json_read(FILE.lockfile) or {}, 0
     for name, p in pairs(lf) do
       if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
     end
@@ -6311,9 +6330,9 @@ package.preload["longhand.commands"] = function()
   end
 
   local function clear_pending(key)
-    local p = LC.json_read(FILE.pending) or {}
+    local p = Fs.json_read(FILE.pending) or {}
     p[key] = nil
-    if next(p) then LC.json_write(FILE.pending, p) else os.remove(FILE.pending) end
+    if next(p) then Fs.json_write(FILE.pending, p) else os.remove(FILE.pending) end
   end
 
   -- A switch to another Neovim left the parsers to be rebuilt by the new one.
@@ -6322,7 +6341,7 @@ package.preload["longhand.commands"] = function()
   vim.api.nvim_create_autocmd("VimEnter", {
     once = true,
     callback = function()
-      local p = LC.json_read(FILE.pending)
+      local p = Fs.json_read(FILE.pending)
       if HEADLESS or not (p and p.parsers) then return end
       vim.defer_fn(function()
         notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
@@ -6348,7 +6367,7 @@ package.preload["longhand.commands"] = function()
       -- lazy.nvim internals, the same code its :Lazy commands run. lock.lock is
       -- its in-memory copy of the lockfile; _loaded = true stops it re-reading.
       local function from_lock()
-        LC.json_write(FILE.lockfile, LOCK.plugins)
+        Fs.json_write(FILE.lockfile, LOCK.plugins)
         lock.lock, lock._loaded = vim.deepcopy(LOCK.plugins), true
       end
       from_lock()
@@ -6386,7 +6405,7 @@ package.preload["longhand.commands"] = function()
       end)
     end
     wait_until_idle()
-    if (LC.json_read(FILE.pending) or {}).parsers then
+    if (Fs.json_read(FILE.pending) or {}).parsers then
       rebuild_parsers(function(ok, why)
         if ok then clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
       end)
@@ -6500,11 +6519,11 @@ package.preload["longhand.commands"] = function()
       if tag ~= LC.current_tag() then
         LC.fetch_neovim(tag)
         LC.set_current(tag)
-        local p = LC.json_read(FILE.pending) or {}
+        local p = Fs.json_read(FILE.pending) or {}
         p.parsers = true   -- parsers are compiled against one Neovim
-        LC.json_write(FILE.pending, p)
+        Fs.json_write(FILE.pending, p)
       end
-      LC.json_write(FILE.candidate, { base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
+      Fs.json_write(FILE.candidate, { base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
       local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
       LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
 
@@ -6630,7 +6649,7 @@ package.preload["longhand.commands"] = function()
 
   -- cmd.args is the whole argument text ("" when none was given).
   sub("update-unsafe", function(cmd)
-    if LC.lexists(FILE.candidate) then
+    if Fs.lexists(FILE.candidate) then
       return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
     end
     local arg = cmd.args ~= "" and cmd.args or nil
@@ -6704,7 +6723,7 @@ package.preload["longhand.commands"] = function()
     local args = { LC.current_exe(), "-l", FILE.init, "update" }
     if cmd.args ~= "" then args[#args + 1] = cmd.args end
     local function done(code)
-      local cand = LC.json_read(FILE.candidate)
+      local cand = Fs.json_read(FILE.candidate)
       if code == 0 and cand and cand.scope == "release" then
         notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
       elseif code == 0 then
@@ -6723,7 +6742,7 @@ package.preload["longhand.commands"] = function()
 
   -- :Longhand pin — the live state is proven: write it into init.lua and store it.
   sub("pin", function()
-    local cand = LC.json_read(FILE.candidate)
+    local cand = Fs.json_read(FILE.candidate)
     if cand and cand.new and LC.running_tag() ~= cand.new then
       return notify(("Restart Neovim first: the candidate (%s) is not the one running."):format(cand.new), vim.log.levels.WARN)
     end
@@ -6736,11 +6755,11 @@ package.preload["longhand.commands"] = function()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
     local ok, err = pcall(function()
       local lk = live_lock()
-      local file = LC.read_file(FILE.init)
+      local file = Fs.read_file(FILE.init)
       -- The release this file is based on does not change by pinning.
       lk.release = (LC.lock_from_text(file) or {}).release
       local text = LC.lock_replace(file, lk)
-      LC.write_atomic(FILE.init, text)
+      Fs.write_atomic(FILE.init, text)
       local name = LC.gen_add(text)
       os.remove(FILE.candidate)
       LC.prune_builds({ [lk.neovim] = true })
@@ -6758,7 +6777,7 @@ package.preload["longhand.commands"] = function()
   -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
   -- generation in effect.
   sub("rollback", function()
-    local cand = LC.json_read(FILE.candidate)
+    local cand = Fs.json_read(FILE.candidate)
     local target = cand and cand.base or LC.gen_current()
     if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
     if not cand and generation_state() == "pinned" then
@@ -6795,18 +6814,18 @@ package.preload["longhand.commands"] = function()
         :format(state, table.concat(why, "; "), gen), vim.log.levels.WARN)
     end
     local dest = joinpath(dir, "init.lua")
-    local existing = LC.read_file(dest)
-    if existing and LC.norm(existing) ~= LC.gen_text(gen) and not LC.ask(dest .. " exists. Overwrite it?", false) then return end
-    LC.write_file(dest, LC.gen_text(gen))
+    local existing = Fs.read_file(dest)
+    if existing and Fs.norm(existing) ~= LC.gen_text(gen) and not LC.ask(dest .. " exists. Overwrite it?", false) then return end
+    Fs.write_file(dest, LC.gen_text(gen))
     if with_history then
-      for _, name in ipairs(LC.gen_list()) do LC.write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
+      for _, name in ipairs(LC.gen_list()) do Fs.write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
     end
     -- The bootstrap scripts kept at install time go along, so the other
     -- machine needs no Neovim beforehand.
     local scripts = {}
     for _, name in ipairs(LC.SCRIPTS) do
-      local text = LC.read_file(joinpath(DIR.boot, name))
-      if text then LC.write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
+      local text = Fs.read_file(joinpath(DIR.boot, name))
+      if text then Fs.write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
     end
     LC.history("export", gen .. " → " .. dir)
     local how = #scripts > 0 and ("sh %s (Windows: install.ps1)"):format(joinpath(dir, "install.sh"))
@@ -6871,7 +6890,7 @@ package.preload["longhand.commands"] = function()
     if buf ~= -1 and vim.bo[buf].modified then
       return notify("init.lua has unsaved changes in a buffer: write or discard them first.", vim.log.levels.WARN)
     end
-    local text = LC.read_file(FILE.init) or ""
+    local text = Fs.read_file(FILE.init) or ""
     local at = text:find("\n%s*" .. vim.pesc(PLUGINS_END))   -- vim.pesc escapes Lua pattern characters
     if not at then
       return notify("init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand.", vim.log.levels.ERROR)
@@ -6898,7 +6917,7 @@ package.preload["longhand.commands"] = function()
       }
       -- Insert before the line holding the end marker (at points at its newline).
       local new = text:sub(1, at) .. table.concat(spec, "\n"):sub(2) .. "\n" .. text:sub(at + 1)
-      LC.write_atomic(FILE.init, new)
+      Fs.write_atomic(FILE.init, new)
       -- Line of the new spec's "{", for the cursor: count the newlines before it.
       local line = select(2, text:sub(1, at):gsub("\n", "")) + 2
       LC.history("add", name)
@@ -7052,7 +7071,7 @@ package.preload["longhand.commands"] = function()
       local kept = (uv.fs_lstat(orig) ~= nil) and ("   previous: " .. orig) or ""
       add(("  %-6s %s%s"):format(k, DIR[k], kept))
     end
-    add(("  neovim %s"):format(LC.lexists(DIR.opt) and joinpath(DIR.opt, "current") or "(not installed by Longhand)"))
+    add(("  neovim %s"):format(Fs.lexists(DIR.opt) and joinpath(DIR.opt, "current") or "(not installed by Longhand)"))
     if uv.fs_stat(DIR.config .. "-orig") then add("  Your previous configuration runs with:  NVIM_APPNAME=nvim-orig nvim") end
     add("  Stock Neovim without any configuration:  nvim --clean")
     if uv.fs_stat(DIR.trash) then add("  State kept from an earlier uninstall: " .. DIR.trash) end
@@ -7170,7 +7189,7 @@ package.preload["longhand.commands"] = function()
   sub("diff", function()
     local state = generation_state()   -- also refreshes lazy.nvim's lockfile
     local gen = LC.gen_current()
-    local cand = LC.json_read(FILE.candidate)
+    local cand = Fs.json_read(FILE.candidate)
     -- Compare with the LOCK of the generation in effect. That is the LOCK this
     -- session loaded, except while a release is tried: then init.lua, LOCK
     -- included, is already the new one. (This local hides the global LOCK
@@ -7197,7 +7216,7 @@ package.preload["longhand.commands"] = function()
     end
 
     -- Plugins: the LOCK's commits against those checked out now.
-    local lf = LC.json_read(FILE.lockfile) or {}
+    local lf = Fs.json_read(FILE.lockfile) or {}
     local names, seen = {}, {}
     for _, t in ipairs({ LOCK.plugins, lf }) do
       for name in pairs(t) do if not seen[name] then seen[name] = true; names[#names + 1] = name end end
@@ -7228,7 +7247,7 @@ package.preload["longhand.commands"] = function()
     -- init.lua itself: edits since the generation was stored (settings, specs
     -- added by :Longhand add, …), as a unified diff with two lines of context.
     local stored = gen and LC.gen_text(gen)
-    local text = LC.norm(LC.read_file(FILE.init) or "")
+    local text = Fs.norm(Fs.read_file(FILE.init) or "")
     if stored and stored ~= text then
       changes = changes + 1
       local diff = vim.split(vim.text.diff(stored, text, { ctxlen = 2 }), "\n", { trimempty = true })
@@ -7261,7 +7280,7 @@ package.preload["longhand.commands"] = function()
   -- restores your previous configuration from nvim-orig, undoes the changes made
   -- inside projects, and keeps or deletes Longhand's state.
   sub("uninstall", function()
-    if not LC.lexists(FILE.marker) then
+    if not Fs.lexists(FILE.marker) then
       return notify("Longhand was not installed by its installer here; nothing to uninstall.", vim.log.levels.WARN)
     end
     local msg = {
