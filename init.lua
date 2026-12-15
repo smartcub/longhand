@@ -162,8 +162,8 @@ end
 -- :Longhand update uses it to find what you changed since, and moves it on.
 -- @@LOCK BEGIN
 local LOCK = {
-  release = "1.3.2",
-  pinned = "2026-12-14",
+  release = "1.3.3",
+  pinned = "2026-12-15",
   neovim = "v0.12.6",
   plugins = {
     ["LuaSnip"] = { branch = "master", commit = "642b0c595e11608b4c18219e93b88d7637af27bc" },
@@ -1289,8 +1289,11 @@ do
   --             install and so lacks ~/.local/bin unless a file adds it.
   -- The shell gets a clean environment, so what this installer's own process
   -- inherited does not count, and no terminal: stdin is closed, so nothing in
-  -- those files can wait for input. Themes may print, so PATH is fenced by
-  -- markers. A startup file that hangs (`exec tmux`, say) hits the timeout;
+  -- those files can wait for input, and it runs in a session of its own
+  -- (detach). An interactive bash or zsh whose stderr is not a terminal opens
+  -- /dev/tty and makes itself the terminal's foreground job, so Ctrl+C would
+  -- reach it instead of this installer, which would go on as if nothing had
+  -- been pressed. Themes may print, so PATH is fenced by markers. A startup file that hangs (`exec tmux`, say) hits the timeout;
   -- a login is then asked again without -i.
   local function shell_env(sh)
     return { HOME = HOME, USER = vim.env.USER, LOGNAME = vim.env.LOGNAME, SHELL = sh, TERM = "dumb",
@@ -1303,7 +1306,7 @@ do
     local tries = kind == "login" and { { "-l", "-i" }, { "-l" } } or { { "-i" } }
     for _, flags in ipairs(tries) do
       local ok, job = pcall(vim.system, vim.list_extend({ sh }, vim.list_extend(vim.deepcopy(flags), { "-c", probe })),
-        { env = env, clear_env = true, text = true, cwd = HOME })
+        { env = env, clear_env = true, text = true, cwd = HOME, detach = true })
       if ok then
         local r = job:wait(10000)
         local found = r.code == 0 and (r.stdout or ""):match("@@LONGHAND%-PATH@@(.-)@@")
@@ -2032,6 +2035,10 @@ do
     on_undo("git's core.editor", function() undo_git(manifest(pending)) end)
     if exe("git") and (o.git_editor or (not LC.yes and LC.ask("Use Longhand as git's editor (core.editor)?", false))) then
       local cur = vim.system({ "git", "config", "--global", "--get", "core.editor" }, { text = true }):wait()
+      -- Killed (Ctrl+C reaches git too, and its end can be seen before the
+      -- signal reaches us): what it would have said is unknown, so stop rather
+      -- than record a wrong value for the undo to put back.
+      if cur.signal ~= 0 then fail("Interrupted while reading git's core.editor.") end
       local gitconfig = joinpath(HOME, ".gitconfig")
       if not lexists(gitconfig) then pending[#pending + 1] = { "install.tsv", "gitconfig-created", gitconfig } end
       pending[#pending + 1] = { "install.tsv", "git-editor", cur.code == 0 and vim.trim(cur.stdout) or "<unset>" }
