@@ -553,23 +553,12 @@ end
 local IS_WIN = OS == "win"
 local PATH_SEP = IS_WIN and ";" or ":"
 local EXE = IS_WIN and ".exe" or ""
-local NULL_DEV = IS_WIN and "NUL" or "/dev/null"
 local SCRIPT = type(_G.arg) == "table" and _G.arg[0] ~= nil   -- run by `nvim -l`
 local HEADLESS = SCRIPT or #vim.api.nvim_list_uis() == 0
 local HOME = vim.fs.normalize(uv.os_homedir() or "")
 
 local function exe(name) return vim.fn.executable(name) == 1 end
 
--- The curl command line for every download, followed by its own arguments.
--- It gives up instead of waiting forever on a dead network: 10 s to
--- connect, then it stops when fewer than 1 KB/s arrive for 20 s, so a large
--- file on a slow line still completes but a stalled one does not hang. A
--- failed try is retried (twice) only within the first 30 s, which keeps a
--- dead network to about 40 s in all.
-local function curl(...)
-  return vim.list_extend({ "curl", "-fsSL", "--retry", "2", "--retry-max-time", "30",
-    "--connect-timeout", "10", "--speed-limit", "1024", "--speed-time", "20" }, { ... })
-end
 -- Added to network errors: what the user can do about them.
 local NET_HINT = "Check the network, or set a mirror in SETTINGS (README: Settings)."
 local function joinpath(...) return vim.fs.joinpath(...) end
@@ -698,6 +687,53 @@ do
   end
 end
 
+-- Processes: every external program Longhand runs goes through these.
+--   run(cmd, opts, wait_ms)  waits; returns vim.system's result
+--                            { code, signal, stdout, stderr }
+--   start(cmd, opts, cb)     does not wait; cb(result) runs on the main loop
+--   run_then(cmd, opts, cb)  start, but with no UI it waits first: a headless
+--                            command ends with +qa before a callback could run
+--   curl(...)                the curl command line for a download (below)
+-- opts are vim.system's; its callback comes from libuv's "fast" context, where
+-- most of the API is off limits, hence the main loop. A program that is not
+-- there gives code 127 and says so in stderr, where vim.system raises an
+-- error: the caller's own failure message then shows, with the reason.
+-- (run_tty and run_shielded in section 3 are for the installer's programs
+-- that need the terminal or must outlive Ctrl+C.)
+package.preload["longhand.proc"] = function()
+  -- The curl command line for every download, followed by its own arguments.
+  -- It gives up instead of waiting forever on a dead network: 10 s to
+  -- connect, then it stops when fewer than 1 KB/s arrive for 20 s, so a large
+  -- file on a slow line still completes but a stalled one does not hang. A
+  -- failed try is retried (twice) only within the first 30 s, which keeps a
+  -- dead network to about 40 s in all.
+  local function curl(...)
+    return vim.list_extend({ "curl", "-fsSL", "--retry", "2", "--retry-max-time", "30",
+      "--connect-timeout", "10", "--speed-limit", "1024", "--speed-time", "20" }, { ... })
+  end
+  local function missing(cmd, err)
+    if not tostring(err):find("ENOENT") then error(err, 0) end   -- a bug, not a missing program
+    return { code = 127, signal = 0, stdout = "",
+      stderr = ("%s: not found (is it installed and on PATH?)"):format(tostring(cmd[1])) }
+  end
+  local function run(cmd, opts, wait_ms)
+    local ok, job = pcall(vim.system, cmd, opts)
+    if not ok then return missing(cmd, job) end
+    return job:wait(wait_ms)
+  end
+  local function start(cmd, opts, cb)
+    local done = vim.schedule_wrap(cb)
+    local ok, err = pcall(vim.system, cmd, opts or {}, done)
+    if not ok then done(missing(cmd, err)) end
+  end
+  local function run_then(cmd, opts, cb)
+    if HEADLESS then return cb(run(cmd, opts)) end
+    start(cmd, opts, cb)
+  end
+  return { run = run, start = start, run_then = run_then, curl = curl, NULL_DEV = IS_WIN and "NUL" or "/dev/null" }
+end
+local Proc = require("longhand.proc")
+
 -- Files: read, write (atomically where a half-written file would hurt), move,
 -- remove, links. Section 3 and the editor both use these; a failure raises
 -- an error without file:line, which the caller shows (error(msg, 0)).
@@ -779,6 +815,40 @@ package.preload["longhand.fs"] = function()
   }
 end
 local Fs = require("longhand.fs")
+
+-- Marked blocks of init.lua: a "-- @@NAME BEGIN" line and a "-- @@NAME END"
+-- line (indented or not), with what Longhand writes for you between them:
+-- LOCK (section 0, :Longhand pin), KEYS (section 1a), PLUGINS (section 12,
+-- :Longhand add). Code that rewrites a part of init.lua finds it this way.
+--   span(text, name)          s, e: text:sub(s, e - 1) is what lies between
+--                             the two lines; e is the newline before the END
+--                             line. nil when the block is not there.
+--   replace(text, name, body) the text with that part replaced by body
+--   edit_init(fn)             reads init.lua, writes fn(text) back (atomically,
+--                             only if it changed), returns the new text
+package.preload["longhand.source"] = function()
+  local function span(text, name)
+    local b = text:find("\n[ \t]*%-%- @@" .. name .. " BEGIN\n")
+    if not b then return nil end
+    local s = text:find("\n", b + 1, true) + 1
+    local e = text:find("\n[ \t]*%-%- @@" .. name .. " END", s - 1)
+    if not e then return nil end
+    return s, e
+  end
+  local function replace(text, name, body)
+    local s, e = span(text, name)
+    if not s then error("this init.lua has no @@" .. name .. " block", 0) end
+    return text:sub(1, s - 1) .. body .. text:sub(e)
+  end
+  local function edit_init(fn)
+    local text = Fs.norm(Fs.read_file(FILE.init) or "")
+    local new = fn(text) or text
+    if new ~= text then Fs.write_atomic(FILE.init, new) end
+    return new
+  end
+  return { span = span, replace = replace, edit_init = edit_init }
+end
+local Source = require("longhand.source")
 
 -- ============================================================================
 -- 3. Lifecycle — install, uninstall and generations
@@ -935,8 +1005,8 @@ do
   -- Does this binary run, and is it the version we expect?
   local function build_works(bin, tag)
     if vim.fn.executable(bin) ~= 1 then return false end
-    local r = vim.system({ bin, "--clean", "--headless", "--version" },
-      { text = true, env = { NVIM_APPNAME = "longhand-probe" } }):wait()
+    local r = Proc.run({ bin, "--clean", "--headless", "--version" },
+      { text = true, env = { NVIM_APPNAME = "longhand-probe" } })
     local v = (r.stdout or ""):match("NVIM (v%d+%.%d+%.%d+)")
     rm(nvim_dirs("longhand-probe").state)   -- every Neovim start leaves an empty log directory
     return r.code == 0 and (tag == nil or v == tag)
@@ -959,7 +1029,7 @@ do
     vim.fn.mkdir(tmp, "p")
     if own then
       LC.say(("Downloading Neovim %s (%s) …"):format(tag, asset))
-      local r = vim.system(curl("-o", file, url), { text = true }):wait()
+      local r = Proc.run(Proc.curl("-o", file, url), { text = true })
       if r.code ~= 0 then
         rm(tmp); os.remove(file)
         fail("download failed: " .. url .. "\n    " .. vim.trim(r.stderr or "") .. "\n    " .. NET_HINT)
@@ -968,10 +1038,10 @@ do
       file = LC.archive
       LC.say(("Unpacking Neovim %s from %s …"):format(tag, file))
     end
-    local r = vim.system({ "tar", "-xf", file, "-C", tmp, "--strip-components=1" }, { text = true }):wait()
+    local r = Proc.run({ "tar", "-xf", file, "-C", tmp, "--strip-components=1" }, { text = true })
     if own then os.remove(file) end
     if r.code ~= 0 then rm(tmp); fail("unpacking " .. asset .. " failed: " .. vim.trim(r.stderr or "")) end
-    if OS == "mac" then vim.system({ "xattr", "-cr", tmp }):wait() end   -- Gatekeeper's quarantine flag
+    if OS == "mac" then Proc.run({ "xattr", "-cr", tmp }) end   -- Gatekeeper's quarantine flag
     if not build_works(build_exe(tmp), tag) then rm(tmp); fail("the downloaded Neovim " .. tag .. " does not run here") end
     rm(dest)
     mv(tmp, dest)
@@ -1047,12 +1117,7 @@ do
   end
 
   -- The LOCK block ---------------------------------------------------------------------
-  local BEGIN, END = "\n-- @@LOCK BEGIN\n", "\n-- @@LOCK END"
-  local function lock_span(text)
-    local a = text:find(BEGIN, 1, true)
-    local b = a and text:find(END, a + #BEGIN - 1, true)
-    if a and b then return a + #BEGIN, b end
-  end
+  local function lock_span(text) return Source.span(text, "LOCK") end
   -- Read the LOCK of any init.lua without running the rest of it.
   function LC.lock_from_text(text)
     text = norm(text)
@@ -1090,10 +1155,7 @@ do
     return table.concat(L, "\n")
   end
   function LC.lock_replace(text, lk)
-    text = norm(text)
-    local s, e = lock_span(text)
-    if not s then fail("this init.lua has no @@LOCK block") end
-    return text:sub(1, s - 1) .. LC.lock_render(lk) .. text:sub(e)
+    return Source.replace(norm(text), "LOCK", LC.lock_render(lk))
   end
 
   -- Generations -----------------------------------------------------------------------
@@ -1200,7 +1262,7 @@ do
   local function python() return exe("python3") and "python3" or (exe("python") and "python") or nil end
   local function have_venv()
     local py = python()
-    return py ~= nil and vim.system({ py, "-c", "import ensurepip, venv" }):wait().code == 0
+    return py ~= nil and Proc.run({ py, "-c", "import ensurepip, venv" }).code == 0
   end
 
   local function check_system(pending)
@@ -1265,7 +1327,7 @@ do
 
   -- The `nvim` command -------------------------------------------------------------------
   local function ps(cmd)
-    return vim.system({ "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd }, { text = true }):wait()
+    return Proc.run({ "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd }, { text = true })
   end
   local function win_path(scope) return vim.trim(ps(("[Environment]::GetEnvironmentVariable('Path','%s')"):format(scope)).stdout or "") end
   local function win_path_set(value)
@@ -1346,8 +1408,8 @@ do
   --         ~/.bash_login, ~/.profile); terminal: ~/.bashrc, if there is one.
   local function rc_files(sh, name)
     if name == "zsh" then
-      local r = vim.system({ sh, "-c", 'printf %s "${ZDOTDIR:-$HOME}"' },
-        { env = shell_env(sh), clear_env = true, text = true }):wait(10000)
+      local r = Proc.run({ sh, "-c", 'printf %s "${ZDOTDIR:-$HOME}"' },
+        { env = shell_env(sh), clear_env = true, text = true }, 10000)
       local dir = (r.code == 0 and r.stdout ~= "") and r.stdout or HOME
       local f = joinpath(dir, OS == "mac" and ".zprofile" or ".zshenv")
       return { login = f, terminal = f }
@@ -1492,9 +1554,9 @@ do
     local prev = (M["git-editor"] or {})[1]
     if not (prev and exe("git")) then return end
     if prev == "<unset>" then
-      vim.system({ "git", "config", "--global", "--unset", "core.editor" }):wait()
+      Proc.run({ "git", "config", "--global", "--unset", "core.editor" })
     else
-      vim.system({ "git", "config", "--global", "core.editor", prev }):wait()
+      Proc.run({ "git", "config", "--global", "core.editor", prev })
     end
     local gc = (M["gitconfig-created"] or {})[1]
     local st = gc and uv.fs_stat(gc)
@@ -1706,7 +1768,7 @@ do
   -- cannot be downloaded.
   local function release_text(tag)
     local url = ("%s/%s/%s/init.lua"):format(SETTINGS.github_raw, SETTINGS.repo, tag)
-    local r = vim.system(curl(url), { text = true }):wait()
+    local r = Proc.run(Proc.curl(url), { text = true })
     if r.code ~= 0 then return nil, url .. ": " .. vim.trim(r.stderr or "") .. "\n    " .. NET_HINT end
     return norm(r.stdout)
   end
@@ -1740,7 +1802,7 @@ do
     if not dir then return nil end
     local f = { mine = joinpath(dir, "mine.lua"), base = joinpath(dir, "base.lua"), theirs = joinpath(dir, "theirs.lua") }
     write_file(f.mine, mine); write_file(f.base, base); write_file(f.theirs, theirs)
-    local r = vim.system({ "git", "merge-file", "-p", f.mine, f.base, f.theirs }, { text = true }):wait()
+    local r = Proc.run({ "git", "merge-file", "-p", f.mine, f.base, f.theirs }, { text = true })
     rm(dir)
     return r.code == 0 and r.stdout or nil
   end
@@ -2054,7 +2116,7 @@ do
     -- 8. Optional: git commit messages in Longhand.
     on_undo("git's core.editor", function() undo_git(manifest(pending)) end)
     if exe("git") and (o.git_editor or (not LC.yes and LC.ask("Use Longhand as git's editor (core.editor)?", false))) then
-      local cur = vim.system({ "git", "config", "--global", "--get", "core.editor" }, { text = true }):wait()
+      local cur = Proc.run({ "git", "config", "--global", "--get", "core.editor" }, { text = true })
       -- Killed (Ctrl+C reaches git too, and its end can be seen before the
       -- signal reaches us): what it would have said is unknown, so stop rather
       -- than record a wrong value for the undo to put back.
@@ -2062,7 +2124,7 @@ do
       local gitconfig = joinpath(HOME, ".gitconfig")
       if not lexists(gitconfig) then pending[#pending + 1] = { "install.tsv", "gitconfig-created", gitconfig } end
       pending[#pending + 1] = { "install.tsv", "git-editor", cur.code == 0 and vim.trim(cur.stdout) or "<unset>" }
-      vim.system({ "git", "config", "--global", "core.editor", "nvim" }):wait()
+      Proc.run({ "git", "config", "--global", "core.editor", "nvim" })
     end
     for _, r in ipairs(pending) do record(unpack(r)) end
     LC.history("install", name)
@@ -2679,8 +2741,8 @@ package.preload["longhand.habits"] = function()
       if type(ec) == "table" and ec.end_of_line == "crlf" then return true end
       if vim.b[buf].lh_git_crlf == nil then
         local file = vim.api.nvim_buf_get_name(buf)
-        local r = vim.system({ "git", "check-attr", "eol", "text", "--", vim.fs.basename(file) },
-          { cwd = vim.fs.dirname(file), text = true }):wait()
+        local r = Proc.run({ "git", "check-attr", "eol", "text", "--", vim.fs.basename(file) },
+          { cwd = vim.fs.dirname(file), text = true })
         local out = r.code == 0 and r.stdout or ""
         vim.b[buf].lh_git_crlf = out:find(": eol: crlf") ~= nil or out:find(": text: unset") ~= nil
       end
@@ -3070,7 +3132,7 @@ package.preload["longhand.languages"] = function()
         -- rustup installs a proxy named rust-analyzer even when the component
         -- is absent, so existence alone proves nothing: ask it for a version.
         { bin = "rust-analyzer", mason = "rust-analyzer", server = "rust_analyzer",
-          probe = function() return vim.system({ "rust-analyzer", "--version" }):wait().code == 0 end },
+          probe = function() return Proc.run({ "rust-analyzer", "--version" }).code == 0 end },
       },
       format = { rust = { "rustfmt" } },   -- ships with rustup (`rustup component add rustfmt`)
       dap = "codelldb", indent = { width = 4 },
@@ -3374,7 +3436,7 @@ package.preload["longhand.provision"] = function()
       ok = function(self)
         if self.cached then return true end
         local py = python_cmd()
-        self.cached = py ~= nil and vim.system({ py, "-c", "import ensurepip, venv" }):wait().code == 0
+        self.cached = py ~= nil and Proc.run({ py, "-c", "import ensurepip, venv" }).code == 0
         return self.cached
       end,
       apt = "python3-venv",
@@ -3496,27 +3558,27 @@ package.preload["longhand.provision"] = function()
     local file = joinpath(DIR.dl, opts.name or url:match("[^/?]+$") or "download")
     vim.fn.delete(dest, "rf")
     vim.fn.mkdir(dest, "p")
-    -- Asynchronous: vim.system returns at once; main() brings the callback back
-    -- onto the main loop when curl ends, then tar runs the same way.
-    vim.system(curl("-o", file, url), {}, main(function(r)
+    -- Asynchronous: Proc.start returns at once and calls back on the main loop
+    -- when curl ends; then tar runs the same way.
+    Proc.start(Proc.curl("-o", file, url), {}, function(r)
       if r.code ~= 0 then return cb(false, "download failed: " .. url) end
       local args = { "tar", "-xf", file, "-C", dest }
       if opts.strip then table.insert(args, "--strip-components=" .. opts.strip) end
-      vim.system(args, {}, main(function(t)
+      Proc.start(args, {}, function(t)
         os.remove(file)
         if t.code == 0 then return cb(true) end
         cb(false, "extracting failed: " .. (t.stderr or ""))
-      end))
-    end))
+      end)
+    end)
   end
 
   -- Resolve the newest release tag of a GitHub repository through the
   -- /releases/latest redirect: no API token, no rate limit.
   local function github_latest(repo, cb)
-    vim.system(curl("-I", "-o", NULL_DEV, "-w", "%{url_effective}",
-      SETTINGS.github .. "/" .. repo .. "/releases/latest"), { text = true }, main(function(r)
+    Proc.start(Proc.curl("-I", "-o", Proc.NULL_DEV, "-w", "%{url_effective}",
+      SETTINGS.github .. "/" .. repo .. "/releases/latest"), { text = true }, function(r)
       cb(r.code == 0 and r.stdout:match("/releases/tag/([^/%s]+)%s*$") or nil)
-    end))
+    end)
   end
 
   -- ---------------------------------------------------------------------------
@@ -3590,7 +3652,7 @@ package.preload["longhand.provision"] = function()
   -- ---------------------------------------------------------------------------
   local function cmd_major_version(cmd, pattern)
     if not exe(cmd[1]) then return nil end
-    local r = vim.system(cmd, { text = true }):wait()
+    local r = Proc.run(cmd, { text = true })
     local out = (r.stdout or "") .. (r.stderr or "")
     return tonumber(out:match(pattern) or "")
   end
@@ -3607,7 +3669,7 @@ package.preload["longhand.provision"] = function()
     if major and major >= 18 and exe("npm") then return cb(true) end
     once("runtime:node", function(done)
       busy("node", true)
-      vim.system(curl(SETTINGS.node_dist .. "/index.json"), { text = true }, main(function(r)
+      Proc.start(Proc.curl(SETTINGS.node_dist .. "/index.json"), { text = true }, function(r)
         local ok, index = pcall(vim.json.decode, r.stdout or "")
         local version
         if ok and type(index) == "table" then
@@ -3627,7 +3689,7 @@ package.preload["longhand.provision"] = function()
           if okx then path_add(NODE_BIN, true) end
           done(okx, why)
         end)
-      end))
+      end)
     end, cb)
   end
 
@@ -4661,8 +4723,8 @@ package.preload["longhand.agent"] = function()
     -- Where a git working tree starts, and the repository behind it
     -- (shared by all worktrees of one repository); nil outside git.
     local function git_tree(dir)
-      local r = vim.system({ "git", "-C", dir, "rev-parse", "--path-format=absolute",
-        "--git-common-dir", "--show-toplevel" }, { text = true }):wait()
+      local r = Proc.run({ "git", "-C", dir, "rev-parse", "--path-format=absolute",
+        "--git-common-dir", "--show-toplevel" }, { text = true })
       local common, top = (r.stdout or ""):match("^(.-)\n(.-)\n")
       if r.code == 0 and common then return common, top end
     end
@@ -4713,7 +4775,7 @@ package.preload["longhand.agent"] = function()
     -- The chosen pane is kept as an option of our own pane (@longhand_target),
     -- so it lasts as long as this pane and needs no file.
     local function tmux(args, stdin)
-      local r = vim.system(vim.list_extend({ "tmux" }, args), { text = true, stdin = stdin, timeout = 3000 }):wait()
+      local r = Proc.run(vim.list_extend({ "tmux" }, args), { text = true, stdin = stdin, timeout = 3000 })
       return r.code == 0, vim.trim(r.stdout or ""), vim.trim(r.stderr or "")
     end
     local SELF = vim.env.TMUX_PANE
@@ -4751,7 +4813,7 @@ package.preload["longhand.agent"] = function()
       picking = true
       tmux({ "set", "-pu", "-t", SELF, "@longhand_picked" })
       vim.api.nvim_echo({ { "Choose the agent's pane: press its number (Esc cancels)." } }, false, {})
-      vim.system({ "tmux", "display-panes", "-d", "0", "set -p @longhand_picked '%1'" }, {}, function()
+      Proc.start({ "tmux", "display-panes", "-d", "0", "set -p @longhand_picked '%1'" }, {}, function()
         vim.schedule(function()
           picking = false
           local _, id = tmux({ "show", "-pqv", "-t", SELF, "@longhand_picked" })
@@ -5132,17 +5194,17 @@ package.preload["longhand.plugins"] = function()
   local function pin_lazy_self()
     local want = (LOCK.plugins["lazy.nvim"] or {}).commit
     if not want then return end
-    local head = vim.system({ "git", "-C", lazypath, "rev-parse", "HEAD" }, { text = true }):wait()
+    local head = Proc.run({ "git", "-C", lazypath, "rev-parse", "HEAD" }, { text = true })
     if vim.trim(head.stdout or "") == want then return end
-    if vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait().code ~= 0 then
-      vim.system({ "git", "-C", lazypath, "fetch", "-q", "origin" }):wait()
-      vim.system({ "git", "-C", lazypath, "checkout", "-q", want }):wait()
+    if Proc.run({ "git", "-C", lazypath, "checkout", "-q", want }).code ~= 0 then
+      Proc.run({ "git", "-C", lazypath, "fetch", "-q", "origin" })
+      Proc.run({ "git", "-C", lazypath, "checkout", "-q", want })
     end
   end
 
   if not uv.fs_stat(lazypath) then
-    local r = vim.system({ "git", "clone", "--filter=blob:none",
-      SETTINGS.github .. "/folke/lazy.nvim.git", lazypath }):wait()
+    local r = Proc.run({ "git", "clone", "--filter=blob:none",
+      SETTINGS.github .. "/folke/lazy.nvim.git", lazypath })
     if r.code ~= 0 then
       vim.api.nvim_echo({ { "Longhand: cloning lazy.nvim failed — is git installed and GitHub reachable?\n"
         .. (r.stderr or ""), "ErrorMsg" } }, true, {})
@@ -5211,7 +5273,7 @@ package.preload["longhand.plugins"] = function()
     if vim.bo.buftype == "" and name ~= "" then dirs[1] = vim.fs.dirname(name) end
     dirs[#dirs + 1] = vim.fn.getcwd()
     for _, dir in ipairs(dirs) do
-      local r = vim.system({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true }):wait()
+      local r = Proc.run({ "git", "-C", dir, "rev-parse", "--show-toplevel" }, { text = true })
       if r.code == 0 and vim.trim(r.stdout) ~= "" then return vim.trim(r.stdout) end
     end
     return nil, dirs[1]
@@ -5688,11 +5750,11 @@ package.preload["longhand.plugins"] = function()
               return notify("Not in a git repository: " .. vim.fn.fnamemodify(tried, ":~"), vim.log.levels.WARN)
             end
             local base = "main"
-            local r = vim.system({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true, cwd = root }):wait()
+            local r = Proc.run({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, { text = true, cwd = root })
             if r.code == 0 and vim.trim(r.stdout) ~= "" then
               base = vim.trim(r.stdout)
-            elseif vim.system({ "git", "rev-parse", "--verify", "--quiet", "master" }, { cwd = root }):wait().code == 0
-              and vim.system({ "git", "rev-parse", "--verify", "--quiet", "main" }, { cwd = root }):wait().code ~= 0 then
+            elseif Proc.run({ "git", "rev-parse", "--verify", "--quiet", "master" }, { cwd = root }).code == 0
+              and Proc.run({ "git", "rev-parse", "--verify", "--quiet", "main" }, { cwd = root }).code ~= 0 then
               base = "master"
             end
             vim.ui.input({ prompt = "Review (base...branch): ", default = base .. "...HEAD" }, function(range)
@@ -5706,7 +5768,7 @@ package.preload["longhand.plugins"] = function()
               -- (a Press ENTER prompt), then raises; ask git first and say it
               -- in one line. Options such as --cached are left to diffview.
               local rev = range:match("^%S+")
-              if not rev:find("^%-") and vim.system({ "git", "rev-parse", rev }, { cwd = root }):wait().code ~= 0 then
+              if not rev:find("^%-") and Proc.run({ "git", "rev-parse", rev }, { cwd = root }).code ~= 0 then
                 return notify("Not a revision or range git knows: " .. rev, vim.log.levels.WARN)
               end
               local before = vim.api.nvim_get_current_tabpage()
@@ -5746,7 +5808,7 @@ package.preload["longhand.plugins"] = function()
           end
           -- A branch never pushed has no upstream; change_base would raise.
           local dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
-          local r = vim.system({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "@{upstream}" }, { text = true }):wait()
+          local r = Proc.run({ "git", "-C", dir, "rev-parse", "--abbrev-ref", "@{upstream}" }, { text = true })
           if r.code ~= 0 then
             return notify("This branch has no remote branch yet (git push -u sets one).", vim.log.levels.WARN)
           end
@@ -6235,7 +6297,7 @@ package.preload["longhand.commands"] = function()
   -- `git -C dir args…`, its output lines; nil when git fails (e.g. a commit that
   -- is not in the local history).
   local function git_lines(dir, args)
-    local r = vim.system(vim.list_extend({ "git", "-C", dir }, args), { text = true }):wait()
+    local r = Proc.run(vim.list_extend({ "git", "-C", dir }, args), { text = true })
     if r.code ~= 0 then return nil end
     return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
   end
@@ -6426,7 +6488,7 @@ package.preload["longhand.commands"] = function()
       notify(("Now on generation %s%s. Restart Neovim to use it."):format(name,
         code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)"))
     end
-    if HEADLESS then return done(vim.system(sync):wait().code) end
+    if HEADLESS then return done(Proc.run(sync).code) end
     Provision.float_term(sync, action .. " → " .. name, done)
   end
 
@@ -6733,7 +6795,7 @@ package.preload["longhand.commands"] = function()
       end
     end
     if HEADLESS then
-      local r = vim.system(args, { text = true }):wait()
+      local r = Proc.run(args, { text = true })
       io.stdout:write(r.stdout or "", r.stderr or "")
       return done(r.code)
     end
@@ -6755,11 +6817,11 @@ package.preload["longhand.commands"] = function()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
     local ok, err = pcall(function()
       local lk = live_lock()
-      local file = Fs.read_file(FILE.init)
-      -- The release this file is based on does not change by pinning.
-      lk.release = (LC.lock_from_text(file) or {}).release
-      local text = LC.lock_replace(file, lk)
-      Fs.write_atomic(FILE.init, text)
+      local text = Source.edit_init(function(file)
+        -- The release this file is based on does not change by pinning.
+        lk.release = (LC.lock_from_text(file) or {}).release
+        return LC.lock_replace(file, lk)
+      end)
       local name = LC.gen_add(text)
       os.remove(FILE.candidate)
       LC.prune_builds({ [lk.neovim] = true })
@@ -6865,15 +6927,8 @@ package.preload["longhand.commands"] = function()
     end
   end
 
-  -- Run a command; call back on the main loop. vim.system(cmd, opts, on_exit)
-  -- returns at once and calls on_exit later from libuv's "fast" context, where
-  -- most of the API is off limits, so vim.schedule_wrap moves the callback onto
-  -- the main loop. Headless runs (scripts, tests) have no loop turning after the
-  -- command line is done, so there we simply wait.
-  local function run_then(cmd, opts, cb)
-    if HEADLESS then return cb(vim.system(cmd, opts):wait()) end
-    vim.system(cmd, opts, vim.schedule_wrap(cb))
-  end
+  -- Run a command; call back on the main loop (headless: wait first). Section 2.
+  local run_then = Proc.run_then
 
   local function add_plugin(arg)
     local source, name, url = plugin_source(arg)
@@ -6891,7 +6946,7 @@ package.preload["longhand.commands"] = function()
       return notify("init.lua has unsaved changes in a buffer: write or discard them first.", vim.log.levels.WARN)
     end
     local text = Fs.read_file(FILE.init) or ""
-    local at = text:find("\n%s*" .. vim.pesc(PLUGINS_END))   -- vim.pesc escapes Lua pattern characters
+    local _, at = Source.span(text, "PLUGINS")   -- the newline before the END line
     if not at then
       return notify("init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand.", vim.log.levels.ERROR)
     end
@@ -6940,7 +6995,7 @@ package.preload["longhand.commands"] = function()
         end
         notify(("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name))
       end
-      if HEADLESS then return done(vim.system(cmd):wait().code) end
+      if HEADLESS then return done(Proc.run(cmd).code) end
       Provision.float_term(cmd, "Longhand add → " .. name, done)
     end)
   end
@@ -7030,7 +7085,7 @@ package.preload["longhand.commands"] = function()
     -- refreshed then.
     if vim.env.TMUX then
       local function tmux(...)
-        local r = vim.system({ "tmux", ... }, { text = true, timeout = 2000 }):wait()
+        local r = Proc.run({ "tmux", ... }, { text = true, timeout = 2000 })
         return r.code == 0 and vim.trim(r.stdout or "") or nil
       end
       local features = tmux("display", "-p", "#{client_termfeatures}")
@@ -7127,7 +7182,7 @@ package.preload["longhand.commands"] = function()
         add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
       end
       if id == "c" and exe("clangd") then
-        local r = vim.system({ "clangd", "--version" }, { text = true }):wait()
+        local r = Proc.run({ "clangd", "--version" }, { text = true })
         local major = Lsp.CLANGD.too_old(r.stdout)
         if major then
           add(("      ! clangd %d (%s) is older than %d and has known problems, such as wrong #include fixes.")
