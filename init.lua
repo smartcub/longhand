@@ -1224,6 +1224,78 @@ do
     if next(p) then json_write(FILE.pending, p) else os.remove(FILE.pending) end
   end
 
+  -- The state of the generations. These read lazy.nvim's view of the plugins,
+  -- so they mean something in the editor (headless included) only; the
+  -- terminal commands (install, update, uninstall) do not call them.
+  --
+  -- lazy.nvim rewrites its lockfile only after its own operations (install,
+  -- update, clean, ...). Right after you delete a plugin's spec, the file still
+  -- names that plugin, and a :Longhand pin reading it would write the deleted plugin
+  -- back into the LOCK. So rewrite the file first from the live truth:
+  -- lazy.manage.lock.update() (a lazy.nvim internal) records every plugin that is
+  -- declared now and installed, at the commit actually checked out.
+  function LC.refresh_lockfile()
+    local ok, lock = pcall(require, "lazy.manage.lock")   -- pcall: lazy may be missing
+    if ok then pcall(lock.update) end
+  end
+
+  -- Plugin directories still on disk but no longer declared. lazy.nvim lists
+  -- them in Config.to_clean when it reads the specs; :Longhand sync deletes them.
+  function LC.undeclared_plugins()
+    local ok, cfg = pcall(require, "lazy.core.config")
+    return ok and #(cfg.to_clean or {}) or 0
+  end
+
+  -- What is running right now, in LOCK form. A generation is init.lua, the
+  -- Neovim release and the plugin commits; language tools (servers,
+  -- formatters, debuggers) are not part of it: they are installed at their
+  -- latest version the first time a language is opened.
+  function LC.live_lock()
+    LC.refresh_lockfile()   -- see above: never trust a stale lockfile
+    return {
+      pinned = os.date("%Y-%m-%d %H:%M"),
+      neovim = LC.running_tag(),
+      plugins = json_read(FILE.lockfile) or {},
+    }
+  end
+
+  -- "pinned", "modified" or "candidate", with the reasons.
+  function LC.generation_state()
+    local cand = LC.candidate()
+    if cand then
+      -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
+      -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
+      if cand.scope == "release" then
+        return "candidate", { ("trying release %s (was %s); %s"):format(cand.to or "?", cand.from or "unknown",
+          ({ clean = "you had no changes of your own", merged = "your changes to init.lua are merged in",
+            replace = "your changes to init.lua were replaced" })[cand.how] or "") }
+      end
+      local nvim = cand.new ~= cand.prev and (", Neovim %s → %s"):format(cand.prev or "?", cand.new or "?") or ""
+      return "candidate", { cand.scope == "neovim" and ("trying Neovim %s; was %s"):format(cand.new or "?", cand.prev or "?")
+        or ("trying %s update(s)%s"):format(cand.scope == "all" and ("all " .. (cand.count or "")) or (cand.count or "?") .. " selected", nvim) }
+    end
+    local why = {}
+    local gen = LC.gen_current()
+    if not gen then
+      why[#why + 1] = "no generation stored yet (install with `nvim -l init.lua install`, or :Longhand pin)"
+    elseif LC.gen_text(gen) ~= norm(read_file(FILE.init)) then
+      why[#why + 1] = "init.lua was edited since generation " .. gen
+    end
+    if LC.running_tag() ~= LOCK.neovim then
+      why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
+    end
+    LC.refresh_lockfile()   -- compare what is declared and checked out, not a stale file
+    local lf, moved = json_read(FILE.lockfile) or {}, 0
+    for name, p in pairs(lf) do
+      if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
+    end
+    for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
+    if moved > 0 then why[#why + 1] = moved .. " plugin(s) differ from the LOCK" end
+    local stale = LC.undeclared_plugins()
+    if stale > 0 then why[#why + 1] = stale .. " plugin directory(ies) no longer declared (:Longhand sync removes them)" end
+    return #why == 0 and "pinned" or "modified", why
+  end
+
   -- Set an unpinned init.lua aside before replacing it.
   local function keep_rejected(text)
     if not text or gen_find(norm(text)) then return end
@@ -6322,74 +6394,6 @@ package.preload["longhand.commands"] = function()
     return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
   end
 
-  -- lazy.nvim rewrites its lockfile only after its own operations (install,
-  -- update, clean, ...). Right after you delete a plugin's spec, the file still
-  -- names that plugin, and a :Longhand pin reading it would write the deleted plugin
-  -- back into the LOCK. So rewrite the file first from the live truth:
-  -- lazy.manage.lock.update() (a lazy.nvim internal) records every plugin that is
-  -- declared now and installed, at the commit actually checked out.
-  local function refresh_lockfile()
-    local ok, lock = pcall(require, "lazy.manage.lock")   -- pcall: lazy may be missing
-    if ok then pcall(lock.update) end
-  end
-
-  -- Plugin directories still on disk but no longer declared. lazy.nvim lists
-  -- them in Config.to_clean when it reads the specs; :Longhand sync deletes them.
-  local function undeclared_plugins()
-    local ok, cfg = pcall(require, "lazy.core.config")
-    return ok and #(cfg.to_clean or {}) or 0
-  end
-
-  -- What is running right now, in LOCK form. A generation is init.lua, the
-  -- Neovim release and the plugin commits; language tools (servers,
-  -- formatters, debuggers) are not part of it: they are installed at their
-  -- latest version the first time a language is opened.
-  local function live_lock()
-    refresh_lockfile()   -- see above: never trust a stale lockfile
-    return {
-      pinned = os.date("%Y-%m-%d %H:%M"),
-      neovim = LC.running_tag(),
-      plugins = Fs.json_read(FILE.lockfile) or {},
-    }
-  end
-
-  -- "pinned", "modified" or "candidate", with the reasons.
-  local function generation_state()
-    local cand = LC.candidate()
-    if cand then
-      -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
-      -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
-      if cand.scope == "release" then
-        return "candidate", { ("trying release %s (was %s); %s"):format(cand.to or "?", cand.from or "unknown",
-          ({ clean = "you had no changes of your own", merged = "your changes to init.lua are merged in",
-            replace = "your changes to init.lua were replaced" })[cand.how] or "") }
-      end
-      local nvim = cand.new ~= cand.prev and (", Neovim %s → %s"):format(cand.prev or "?", cand.new or "?") or ""
-      return "candidate", { cand.scope == "neovim" and ("trying Neovim %s; was %s"):format(cand.new or "?", cand.prev or "?")
-        or ("trying %s update(s)%s"):format(cand.scope == "all" and ("all " .. (cand.count or "")) or (cand.count or "?") .. " selected", nvim) }
-    end
-    local why = {}
-    local gen = LC.gen_current()
-    if not gen then
-      why[#why + 1] = "no generation stored yet (install with `nvim -l init.lua install`, or :Longhand pin)"
-    elseif LC.gen_text(gen) ~= Fs.norm(Fs.read_file(FILE.init)) then
-      why[#why + 1] = "init.lua was edited since generation " .. gen
-    end
-    if LC.running_tag() ~= LOCK.neovim then
-      why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
-    end
-    refresh_lockfile()   -- compare what is declared and checked out, not a stale file
-    local lf, moved = Fs.json_read(FILE.lockfile) or {}, 0
-    for name, p in pairs(lf) do
-      if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
-    end
-    for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
-    if moved > 0 then why[#why + 1] = moved .. " plugin(s) differ from the LOCK" end
-    local stale = undeclared_plugins()
-    if stale > 0 then why[#why + 1] = stale .. " plugin directory(ies) no longer declared (:Longhand sync removes them)" end
-    return #why == 0 and "pinned" or "modified", why
-  end
-
   -- Rebuild every installed parser: they are compiled against one Neovim.
   local function rebuild_parsers(cb)
     local ok, nts = pcall(require, "nvim-treesitter")
@@ -6785,7 +6789,7 @@ package.preload["longhand.commands"] = function()
   -- <Tab> completion: the list of releases needs the network, and completion
   -- would freeze the editor while asking for it; the window lists them.
   sub("update", function(cmd)
-    local state, why = generation_state()
+    local state, why = LC.generation_state()
     if state == "candidate" then
       return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
     elseif state ~= "pinned" then
@@ -6824,10 +6828,10 @@ package.preload["longhand.commands"] = function()
     if cand and cand.scope == "release" and LOCK.release ~= cand.to then
       return notify(("Restart Neovim first: release %s is in place but not yet running."):format(cand.to), vim.log.levels.WARN)
     end
-    local state = generation_state()
+    local state = LC.generation_state()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
     local ok, err = pcall(function()
-      local lk = live_lock()
+      local lk = LC.live_lock()
       local text = Source.edit_init(function(file)
         -- The release this file is based on does not change by pinning.
         lk.release = (LC.lock_from_text(file) or {}).release
@@ -6839,7 +6843,7 @@ package.preload["longhand.commands"] = function()
       -- Directories of plugins no longer declared (a deleted spec, debug = false)
       -- are not part of what was just pinned: remove them now, as :Longhand sync
       -- would, or the state would still read "unpinned" right after this pin.
-      if undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
+      if LC.undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
       LC.history("pin", name)
       LOCK = lk   -- this session now agrees with the file
       notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
@@ -6853,7 +6857,7 @@ package.preload["longhand.commands"] = function()
     local cand = LC.candidate()
     local target = cand and cand.base or LC.gen_current()
     if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
-    if not cand and generation_state() == "pinned" then
+    if not cand and LC.generation_state() == "pinned" then
       return notify("Nothing to roll back: the live state is generation " .. target .. ".")
     end
     go_to_generation(target, "rollback")
@@ -6881,7 +6885,7 @@ package.preload["longhand.commands"] = function()
     dir = vim.fs.normalize(vim.fn.fnamemodify(dir or vim.fn.getcwd(), ":p"))
     local gen = LC.gen_current()
     if not gen then return notify("Nothing pinned yet: run :Longhand pin first.", vim.log.levels.WARN) end
-    local state, why = generation_state()
+    local state, why = LC.generation_state()
     if state ~= "pinned" then
       notify(("The live state is %s (%s). Exporting the pinned generation %s; :Longhand pin first to include the changes.")
         :format(state, table.concat(why, "; "), gen), vim.log.levels.WARN)
@@ -7075,7 +7079,7 @@ package.preload["longhand.commands"] = function()
     local function mark(ok) return ok and "✓" or "✗" end
     add(("Longhand %s doctor — Neovim %s · %s/%s · %s"):format(LOCK.release or "(no release)", LC.running_tag(), OS, Platform.ARCH, vim.v.progpath))
     add("")
-    local state, why = generation_state()
+    local state, why = LC.generation_state()
     add("Generation")
     add(("  state      %s"):format(({ pinned = "pinned ✓", modified = "unpinned changes", candidate = "candidate" })[state]))
     for _, w in ipairs(why) do add("             · " .. w) end
@@ -7253,7 +7257,7 @@ package.preload["longhand.commands"] = function()
   end
 
   sub("diff", function()
-    local state = generation_state()   -- also refreshes lazy.nvim's lockfile
+    local state = LC.generation_state()   -- also refreshes lazy.nvim's lockfile
     local gen = LC.gen_current()
     local cand = LC.candidate()
     -- Compare with the LOCK of the generation in effect. That is the LOCK this
