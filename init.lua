@@ -1205,6 +1205,25 @@ do
   end
   LC.gen_find, LC.gen_path = gen_find, gen_path
 
+  -- The candidate being tried (records/candidate.json) and the work left for
+  -- a later start (records/pending.json: parsers to rebuild). Everything
+  -- reads and writes them through these.
+  function LC.candidate() return json_read(FILE.candidate) end
+  function LC.has_candidate() return lexists(FILE.candidate) end   -- even if unreadable
+  function LC.set_candidate(t) json_write(FILE.candidate, t) end
+  function LC.drop_candidate() os.remove(FILE.candidate) end
+  function LC.pending() return json_read(FILE.pending) or {} end
+  function LC.mark_pending(key)
+    local p = LC.pending()
+    p[key] = true
+    json_write(FILE.pending, p)
+  end
+  function LC.clear_pending(key)
+    local p = LC.pending()
+    p[key] = nil
+    if next(p) then json_write(FILE.pending, p) else os.remove(FILE.pending) end
+  end
+
   -- Set an unpinned init.lua aside before replacing it.
   local function keep_rejected(text)
     if not text or gen_find(norm(text)) then return end
@@ -1221,7 +1240,7 @@ do
     local lk = LC.lock_from_text(text) or fail(name .. " has no readable LOCK")
     -- A release being tried wrote init.lua itself (LC.release_update); what
     -- the user had before it is the generation it started from.
-    local cand = json_read(FILE.candidate)
+    local cand = LC.candidate()
     if not (cand and cand.scope == "release") then keep_rejected(read_file(FILE.init)) end
     local before = LC.current_tag()
     LC.fetch_neovim(lk.neovim)
@@ -1229,11 +1248,9 @@ do
     write_atomic(FILE.init, text)
     json_write(FILE.lockfile, lk.plugins)
     write_atomic(joinpath(DIR.records, "generation"), name .. "\n")
-    os.remove(FILE.candidate)
+    LC.drop_candidate()
     if before ~= lk.neovim then   -- parsers are compiled against one Neovim's ABI
-      local p = json_read(FILE.pending) or {}
-      p.parsers = true
-      json_write(FILE.pending, p)
+      LC.mark_pending("parsers")
     end
     -- The Neovim running this code keeps its build until the next pin or
     -- switch: deleting a live runtime pulls the floor from under it.
@@ -1824,7 +1841,7 @@ do
   --                              published, `why` says what stood in the way
   local function release_plan(want)
     if not lexists(FILE.marker) then fail("Longhand is not installed in " .. DIR.config) end
-    if lexists(FILE.candidate) then fail("a candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it") end
+    if LC.has_candidate() then fail("a candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it") end
     local gen = LC.gen_current() or fail("no generation stored yet: :Longhand pin first")
     local mine = norm(read_file(FILE.init) or "")
     if mine ~= LC.gen_text(gen) then fail("init.lua has unpinned edits: :Longhand pin or :Longhand rollback first") end
@@ -1884,13 +1901,11 @@ do
   local function release_stage(plan)
     local lk = LC.lock_from_text(plan.text) or fail("the new init.lua has no readable LOCK")
     LC.fetch_neovim(lk.neovim)
-    json_write(FILE.candidate, { base = plan.base_gen, prev = plan.prev, new = lk.neovim,
+    LC.set_candidate({ base = plan.base_gen, prev = plan.prev, new = lk.neovim,
       scope = "release", from = plan.from, to = plan.to, how = plan.status })
     if lk.neovim ~= LC.current_tag() then
       LC.set_current(lk.neovim)
-      local p = json_read(FILE.pending) or {}
-      p.parsers = true   -- parsers are compiled against one Neovim
-      json_write(FILE.pending, p)
+      LC.mark_pending("parsers")   -- parsers are compiled against one Neovim
     end
     write_atomic(FILE.init, plan.text)
     json_write(FILE.lockfile, lk.plugins)
@@ -2002,9 +2017,7 @@ do
         LC.switch(before)
         restore()
         if before_tag ~= lk.neovim then   -- parsers may have been rebuilt for the other Neovim
-          local p = json_read(FILE.pending) or {}
-          p.parsers = true
-          json_write(FILE.pending, p)
+          LC.mark_pending("parsers")
         end
         LC.sync_here(true)
       end)
@@ -2100,7 +2113,7 @@ do
     keep_rejected(read_file(FILE.init))
     write_atomic(FILE.init, text)
     write_file(FILE.marker, "Longhand\n")
-    os.remove(FILE.candidate)
+    LC.drop_candidate()
     local name = LC.gen_add(text)
     keep_scripts(src)
     json_write(FILE.lockfile, lk.plugins)
@@ -6342,7 +6355,7 @@ package.preload["longhand.commands"] = function()
 
   -- "pinned", "modified" or "candidate", with the reasons.
   local function generation_state()
-    local cand = Fs.json_read(FILE.candidate)
+    local cand = LC.candidate()
     if cand then
       -- scope: "release" (:Longhand update), or from :Longhand update-unsafe "all" (--all),
       -- "selected" (chosen in the checklist), "neovim" (vX.Y.Z).
@@ -6398,24 +6411,17 @@ package.preload["longhand.commands"] = function()
     end)
   end
 
-  local function clear_pending(key)
-    local p = Fs.json_read(FILE.pending) or {}
-    p[key] = nil
-    if next(p) then Fs.json_write(FILE.pending, p) else os.remove(FILE.pending) end
-  end
-
   -- A switch to another Neovim left the parsers to be rebuilt by the new one.
   -- VimEnter fires once start-up is complete (plugins loaded, UI ready);
   -- the work waits a further 800 ms (defer_fn) so the editor appears first.
   vim.api.nvim_create_autocmd("VimEnter", {
     once = true,
     callback = function()
-      local p = Fs.json_read(FILE.pending)
-      if HEADLESS or not (p and p.parsers) then return end
+      if HEADLESS or not LC.pending().parsers then return end
       vim.defer_fn(function()
         notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
         rebuild_parsers(function(ok, why)
-          if ok then clear_pending("parsers"); notify("Parsers rebuilt.")
+          if ok then LC.clear_pending("parsers"); notify("Parsers rebuilt.")
           else notify("Parser rebuild failed: " .. tostring(why) .. " — :Longhand sync retries.", vim.log.levels.WARN) end
         end)
       end, 800)
@@ -6474,9 +6480,9 @@ package.preload["longhand.commands"] = function()
       end)
     end
     wait_until_idle()
-    if (Fs.json_read(FILE.pending) or {}).parsers then
+    if LC.pending().parsers then
       rebuild_parsers(function(ok, why)
-        if ok then clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
+        if ok then LC.clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
       end)
       wait_until_idle()
     end
@@ -6588,11 +6594,9 @@ package.preload["longhand.commands"] = function()
       if tag ~= LC.current_tag() then
         LC.fetch_neovim(tag)
         LC.set_current(tag)
-        local p = Fs.json_read(FILE.pending) or {}
-        p.parsers = true   -- parsers are compiled against one Neovim
-        Fs.json_write(FILE.pending, p)
+        LC.mark_pending("parsers")   -- parsers are compiled against one Neovim
       end
-      Fs.json_write(FILE.candidate, { base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
+      LC.set_candidate({ base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
       local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
       LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
 
@@ -6718,7 +6722,7 @@ package.preload["longhand.commands"] = function()
 
   -- cmd.args is the whole argument text ("" when none was given).
   sub("update-unsafe", function(cmd)
-    if Fs.lexists(FILE.candidate) then
+    if LC.has_candidate() then
       return notify("A candidate is being tried: :Longhand pin keeps it, :Longhand rollback drops it.", vim.log.levels.WARN)
     end
     local arg = cmd.args ~= "" and cmd.args or nil
@@ -6792,7 +6796,7 @@ package.preload["longhand.commands"] = function()
     local args = { LC.current_exe(), "-l", FILE.init, "update" }
     if cmd.args ~= "" then args[#args + 1] = cmd.args end
     local function done(code)
-      local cand = Fs.json_read(FILE.candidate)
+      local cand = LC.candidate()
       if code == 0 and cand and cand.scope == "release" then
         notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
       elseif code == 0 then
@@ -6811,7 +6815,7 @@ package.preload["longhand.commands"] = function()
 
   -- :Longhand pin — the live state is proven: write it into init.lua and store it.
   sub("pin", function()
-    local cand = Fs.json_read(FILE.candidate)
+    local cand = LC.candidate()
     if cand and cand.new and LC.running_tag() ~= cand.new then
       return notify(("Restart Neovim first: the candidate (%s) is not the one running."):format(cand.new), vim.log.levels.WARN)
     end
@@ -6830,7 +6834,7 @@ package.preload["longhand.commands"] = function()
         return LC.lock_replace(file, lk)
       end)
       local name = LC.gen_add(text)
-      os.remove(FILE.candidate)
+      LC.drop_candidate()
       LC.prune_builds({ [lk.neovim] = true })
       -- Directories of plugins no longer declared (a deleted spec, debug = false)
       -- are not part of what was just pinned: remove them now, as :Longhand sync
@@ -6846,7 +6850,7 @@ package.preload["longhand.commands"] = function()
   -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
   -- generation in effect.
   sub("rollback", function()
-    local cand = Fs.json_read(FILE.candidate)
+    local cand = LC.candidate()
     local target = cand and cand.base or LC.gen_current()
     if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
     if not cand and generation_state() == "pinned" then
@@ -7251,7 +7255,7 @@ package.preload["longhand.commands"] = function()
   sub("diff", function()
     local state = generation_state()   -- also refreshes lazy.nvim's lockfile
     local gen = LC.gen_current()
-    local cand = Fs.json_read(FILE.candidate)
+    local cand = LC.candidate()
     -- Compare with the LOCK of the generation in effect. That is the LOCK this
     -- session loaded, except while a release is tried: then init.lua, LOCK
     -- included, is already the new one. (This local hides the global LOCK
