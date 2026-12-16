@@ -3488,8 +3488,10 @@ local Languages = require("longhand.languages")
 package.preload["longhand.provision"] = function()
   local P = {
     busy   = {},   -- label -> true while something is being fetched (shown in the statusline)
-    ready  = {},   -- language id -> true once provisioned this session
-    failed = {},   -- language id -> list of human-readable problems
+    -- language id -> { state = "running" | "ready" | "partial", problems = {…} }
+    -- for this session; no entry: not started. "partial" lists, in problems,
+    -- what is missing and why (:Longhand doctor shows them).
+    lang   = {},
     offered = {},  -- system dependency -> true once offered this session
   }
 
@@ -4084,7 +4086,8 @@ package.preload["longhand.provision"] = function()
   local function ensure_lang(id, opts)
     opts = opts or {}
     local L = Languages.LANGS[id]
-    if not L or (P.ready[id] and not opts.force) then return end
+    local st = P.lang[id]
+    if not L or (st and st.state ~= "running" and not opts.force) then return end
     if not SETTINGS.auto_install and not opts.force then
       enable_servers(L)
       return
@@ -4104,9 +4107,11 @@ package.preload["longhand.provision"] = function()
 
       if #missing_tools == 0 and not missing_ts and not need_jdk then
         enable_servers(L)
-        P.ready[id] = true
+        P.lang[id] = { state = "ready" }
         return done(true)
       end
+
+      P.lang[id] = { state = "running" }
 
       notify(("Preparing %s tooling… (first use only)"):format(L.label))
       -- The same on the statusline until the end: other plugins' progress
@@ -4153,8 +4158,7 @@ package.preload["longhand.provision"] = function()
             end
           end
           busy(mark, false)
-          P.ready[id] = true
-          P.failed[id] = #problems > 0 and problems or nil
+          P.lang[id] = #problems == 0 and { state = "ready" } or { state = "partial", problems = problems }
           if #problems == 0 then
             notify(("%s is ready."):format(L.label))
           else
@@ -6351,7 +6355,7 @@ package.preload["longhand.commands"] = function()
   local function provision(ids)
     Provision.P.offered = {}
     for _, id in ipairs(ids) do
-      Provision.P.ready[id] = nil
+      Provision.P.lang[id] = nil
       Provision.ensure_lang(id, { force = true })
     end
     wait_until_idle()
@@ -7206,7 +7210,7 @@ package.preload["longhand.commands"] = function()
       add(("  %-22s %s"):format(lang.label, table.concat(parts, "  ")))
       -- A reason can run over several lines (a tool's error output, say):
       -- indent the lines after the first under its text.
-      for _, problem in ipairs(Provision.P.failed[id] or {}) do
+      for _, problem in ipairs((Provision.P.lang[id] or {}).problems or {}) do
         add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
       end
       if id == "c" and exe("clangd") then
