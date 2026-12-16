@@ -892,7 +892,7 @@ do
 
   -- One line from stdin; nil at end of input. From a terminal it is read
   -- through the event loop, which keeps running while we wait, so Ctrl+C at a
-  -- question still reaches the installer's rollback ("Cancel and roll back").
+  -- question still reaches the installer's undo ("Cancel and undo").
   -- io.read would block in C until Enter, and Ctrl+C would only count then.
   -- (libuv opens its own handle on the terminal, so the blocking mode of
   -- stdin, which programs started later inherit, stays as it was.)
@@ -951,7 +951,7 @@ do
     local handle = uv.spawn(cmd, { args = args, stdio = { 0, 1, 2 }, env = extra_env and env_with(extra_env) or nil },
       function(c) code, done = c, true end)
     if not handle then return -1 end
-    LC.child = handle   -- an install rollback stops it first (see "Cancel and roll back")
+    LC.child = handle   -- an install's undo stops it first (see "Cancel and undo")
     vim.wait(24 * 3600 * 1000, function() return done end, 100)
     LC.child = nil
     handle:close()
@@ -963,7 +963,7 @@ do
   -- `every` seconds how long it has taken so far. detached = true gives it a
   -- session of its own (Unix) or no console (Windows), so the terminal's
   -- Ctrl+C does not reach it; its output is dropped, as it may have no
-  -- terminal to write to. For work that must not be cut short (a rollback).
+  -- terminal to write to. For work that must not be cut short (an undo).
   local function run_shielded(cmd, args, every, label)
     local done, code = false, -1
     local handle = uv.spawn(cmd, { args = args, detached = true }, function(c) code, done = c, true end)
@@ -1363,7 +1363,7 @@ do
   end
 
   -- Run :Longhand sync with the live Neovim on this terminal (installer, import).
-  -- shielded: as part of a rollback, out of reach of Ctrl+C, with a line
+  -- shielded: as part of an undo, out of reach of Ctrl+C, with a line
   -- every 15 seconds instead of the sync's own output, so a long wait never
   -- looks like a hang.
   function LC.sync_here(shielded)
@@ -1757,23 +1757,25 @@ do
     end
   end
 
-  -- Cancel and roll back (installer) -------------------------------------------------------
+  -- Cancel and undo (installer) ------------------------------------------------------------
   -- The installer notes how to undo each change just before making it. If it
   -- does not reach the end, those undo steps run newest first, and the
   -- machine is as it was before the install started. There are two ways for
   -- it to stop early:
   --   * An error (LC.fail or any Lua error). The caller in section 4 prints
-  --     it, calls LC.rollback() and exits 1.
+  --     it, calls LC.undo() and exits 1.
   --   * Ctrl+C, or the terminal closing (SIGINT, SIGHUP, SIGTERM). In script
   --     mode Neovim treats these as fatal: it prints "Nvim: Caught deadly
   --     signal …" and exits, but on the way out it still runs VimLeavePre.
-  --     That autocommand does the rollback and exits 130 (the shell's code for
+  --     That autocommand runs the undo and exits 130 (the shell's code for
   --     "interrupted"). libuv delivers Ctrl+C as SIGINT on Windows too.
   --     Neovim ignores further fatal signals while it exits, so a second
-  --     Ctrl+C cannot cut the rollback short, and what the rollback itself
+  --     Ctrl+C cannot cut the undo short, and what the undo itself
   --     runs is started out of the terminal's reach (run_shielded).
   -- Not undone: system packages (apt, winget) installed by this run. Other
-  -- programs may use them; the rollback lists them.
+  -- programs may use them; the undo lists them.
+  -- (Not to be confused with :Longhand rollback, which goes back to the
+  -- generation in effect; this undoes a run that stopped halfway.)
   local journal = nil   -- { { what, fn }, ... } while an install is running
   local cancel_hook = nil
   local kept_rows = {}   -- the install's pending records; system packages are among them
@@ -1785,14 +1787,14 @@ do
   end
 
   -- Run the undo steps, newest first. Each is taken off the list before it
-  -- runs, so a rollback that is itself interrupted and started again goes
+  -- runs, so an undo that is itself interrupted and started again goes
   -- on with the steps still left. One that fails is reported and skipped:
   -- the others still put back what they can.
-  function LC.rollback(why)
+  function LC.undo(why)
     if not journal then return end
     local pkgs = vim.tbl_filter(function(r) return r[1] == "system-packages.tsv" end, kept_rows)
-    local undo = #journal > 0   -- nothing changed yet: say nothing about putting back
-    if undo then LC.say(why .. " Putting everything back as it was …") end
+    local changed = #journal > 0   -- nothing changed yet: say nothing about putting back
+    if changed then LC.say(why .. " Putting everything back as it was …") end
     -- A program the installer started (the sync) must stop before the
     -- directories it writes to go away. After Ctrl+C it is already on its
     -- way out (the terminal sent it the same signal); SIGHUP or SIGTERM
@@ -1807,7 +1809,7 @@ do
       local ok, err = pcall(step[2])
       if not ok then LC.warn("Could not undo " .. step[1] .. ": " .. tostring(err)) end
     end
-    if undo then LC.say("Rolled back: nothing was changed.") end
+    if changed then LC.say("Rolled back: nothing was changed.") end
     journal = nil
     if #pkgs > 0 then
       LC.say("System packages installed by this run were kept (other programs may use them):")
@@ -1815,20 +1817,20 @@ do
     end
   end
 
-  -- Start a journal, and the Ctrl+C hook that rolls it back. rows: the
-  -- install's pending records, read by the rollback's closing note.
+  -- Start a journal, and the Ctrl+C hook that undoes it. rows: the
+  -- install's pending records, read by the undo's closing note.
   local function begin_journal(rows)
     journal, kept_rows = {}, rows
     cancel_hook = vim.api.nvim_create_autocmd("VimLeavePre", {
       once = true,
       callback = function()
         io.write("\n")
-        LC.rollback("Cancelled.")
+        LC.undo("Cancelled.")
         os.exit(130)
       end,
     })
   end
-  -- Reached the end: nothing to roll back any more.
+  -- Reached the end: nothing to undo any more.
   local function end_journal()
     journal = nil
     if cancel_hook then pcall(vim.api.nvim_del_autocmd, cancel_hook) end
@@ -2014,7 +2016,7 @@ do
   end
 
   -- `nvim -l init.lua update [vX.Y.Z]`: the same from a terminal. Ctrl+C or an
-  -- error puts everything back (see "Cancel and roll back").
+  -- error puts everything back (see "Cancel and undo").
   function LC.update(o)
     LC.say("Looking for releases of " .. SETTINGS.repo .. " …")
     local plan = release_plan(o.release)
@@ -2103,7 +2105,7 @@ do
     check_system(pending)
 
     -- 2. Already installed: this file becomes a generation and goes live.
-    --    Rolled back by going back to the generation in effect before: its
+    --    Undone by going back to the generation in effect before: its
     --    files exactly as they were, then a sync, because the interrupted
     --    sync may already have moved plugins to the new LOCK.
     if lexists(FILE.marker) then
@@ -2178,7 +2180,7 @@ do
     end
 
     -- 5. State kept by an earlier uninstall. The kept state is deleted only
-    --    at the end, so a rollback can still put it back where it was.
+    --    at the end, so the undo can still put it back where it was.
     local drop_trash = false
     if is_dir(DIR.trash) then
       local saved = vim.trim(read_file(joinpath(DIR.trash, "saved-at")) or "unknown date")
@@ -2479,8 +2481,8 @@ full path, so an older `nvim` earlier on PATH plays no part (Windows:
       if f then f:write("xx  ", tostring(err), "\n"); f:close() end
     end
     -- An install or update that stopped halfway puts back what it changed
-    -- (section 3, "Cancel and roll back"); for other commands this does nothing.
-    LC.rollback("Stopped.")
+    -- (section 3, "Cancel and undo"); for other commands this does nothing.
+    LC.undo("Stopped.")
     os.exit(1)
   end
   os.exit(0)   -- leave here: none of the editor code below runs in script mode
