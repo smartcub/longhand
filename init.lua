@@ -1063,6 +1063,13 @@ do
     remove_link(link)
     make_link(build_dir(tag), link)
   end
+  -- Make a Neovim already fetched the current one. Parsers are compiled
+  -- against one Neovim's ABI, so a different one leaves them to be rebuilt.
+  function LC.use_neovim(tag)
+    local before = LC.current_tag()
+    LC.set_current(tag)
+    if before ~= tag then LC.mark_pending("parsers") end
+  end
   function LC.current_tag()
     local target = uv.fs_readlink(current_link())
     return target and vim.fs.basename(vim.fs.normalize(target)):match("^nvim%-(v[%d.]+)$") or nil
@@ -1259,6 +1266,35 @@ do
     }
   end
 
+  -- :Longhand pin, once the command has checked it may: the live state is
+  -- written into init.lua's LOCK and stored as a generation.
+  function LC.pin()
+    local lk = LC.live_lock()
+    local text = Source.edit_init(function(file)
+      -- The release this file is based on does not change by pinning.
+      lk.release = (LC.lock_from_text(file) or {}).release
+      return LC.lock_replace(file, lk)
+    end)
+    local name = LC.gen_add(text)
+    LC.drop_candidate()
+    LC.prune_builds({ [lk.neovim] = true })
+    -- Directories of plugins no longer declared (a deleted spec, debug = false)
+    -- are not part of what was just pinned: remove them now, as :Longhand sync
+    -- would, or the state would still read "unpinned" right after this pin.
+    if LC.undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
+    LC.history("pin", name)
+    LOCK = lk   -- this session now agrees with the file
+    return name, lk
+  end
+
+  -- Where :Longhand rollback goes: the generation a candidate started from,
+  -- else the one in effect. The second value tells whether a candidate is
+  -- being dropped.
+  function LC.rollback_target()
+    local cand = LC.candidate()
+    return cand and cand.base or LC.gen_current(), cand ~= nil
+  end
+
   -- "pinned", "modified" or "candidate", with the reasons.
   function LC.generation_state()
     local cand = LC.candidate()
@@ -1314,16 +1350,12 @@ do
     -- the user had before it is the generation it started from.
     local cand = LC.candidate()
     if not (cand and cand.scope == "release") then keep_rejected(read_file(FILE.init)) end
-    local before = LC.current_tag()
     LC.fetch_neovim(lk.neovim)
-    LC.set_current(lk.neovim)
+    LC.use_neovim(lk.neovim)
     write_atomic(FILE.init, text)
     json_write(FILE.lockfile, lk.plugins)
     write_atomic(joinpath(DIR.records, "generation"), name .. "\n")
     LC.drop_candidate()
-    if before ~= lk.neovim then   -- parsers are compiled against one Neovim's ABI
-      LC.mark_pending("parsers")
-    end
     -- The Neovim running this code keeps its build until the next pin or
     -- switch: deleting a live runtime pulls the floor from under it.
     LC.prune_builds({ [lk.neovim] = true, [LC.running_tag()] = true })
@@ -1975,10 +2007,7 @@ do
     LC.fetch_neovim(lk.neovim)
     LC.set_candidate({ base = plan.base_gen, prev = plan.prev, new = lk.neovim,
       scope = "release", from = plan.from, to = plan.to, how = plan.status })
-    if lk.neovim ~= LC.current_tag() then
-      LC.set_current(lk.neovim)
-      LC.mark_pending("parsers")   -- parsers are compiled against one Neovim
-    end
+    LC.use_neovim(lk.neovim)
     write_atomic(FILE.init, plan.text)
     json_write(FILE.lockfile, lk.plugins)
     LC.history("update", ("release %s → %s (candidate, %s)"):format(plan.from or "?", plan.to, plan.status))
@@ -6597,8 +6626,7 @@ package.preload["longhand.commands"] = function()
       end
       if tag ~= LC.current_tag() then
         LC.fetch_neovim(tag)
-        LC.set_current(tag)
-        LC.mark_pending("parsers")   -- parsers are compiled against one Neovim
+        LC.use_neovim(tag)
       end
       LC.set_candidate({ base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
       local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
@@ -6830,34 +6858,17 @@ package.preload["longhand.commands"] = function()
     end
     local state = LC.generation_state()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
-    local ok, err = pcall(function()
-      local lk = LC.live_lock()
-      local text = Source.edit_init(function(file)
-        -- The release this file is based on does not change by pinning.
-        lk.release = (LC.lock_from_text(file) or {}).release
-        return LC.lock_replace(file, lk)
-      end)
-      local name = LC.gen_add(text)
-      LC.drop_candidate()
-      LC.prune_builds({ [lk.neovim] = true })
-      -- Directories of plugins no longer declared (a deleted spec, debug = false)
-      -- are not part of what was just pinned: remove them now, as :Longhand sync
-      -- would, or the state would still read "unpinned" right after this pin.
-      if LC.undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
-      LC.history("pin", name)
-      LOCK = lk   -- this session now agrees with the file
-      notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
-    end)
-    if not ok then notify("Pin failed: " .. tostring(err), vim.log.levels.ERROR) end
+    local ok, name, lk = pcall(LC.pin)
+    if not ok then return notify("Pin failed: " .. tostring(name), vim.log.levels.ERROR) end
+    notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
   end, { desc = "Record the live state as a new generation" })
 
   -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
   -- generation in effect.
   sub("rollback", function()
-    local cand = LC.candidate()
-    local target = cand and cand.base or LC.gen_current()
+    local target, is_candidate = LC.rollback_target()
     if not target then return notify("No generation stored yet.", vim.log.levels.WARN) end
-    if not cand and LC.generation_state() == "pinned" then
+    if not is_candidate and LC.generation_state() == "pinned" then
       return notify("Nothing to roll back: the live state is generation " .. target .. ".")
     end
     go_to_generation(target, "rollback")
