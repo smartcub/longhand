@@ -1351,6 +1351,122 @@ do
     return scripts
   end
 
+  -- Plugins `name` depends on, directly or not, as declared in its spec
+  -- (lazy.nvim keeps `dependencies` as a list of plugin names).
+  function LC.plugin_deps(name, out)
+    out = out or {}
+    local ok, cfg = pcall(require, "lazy.core.config")
+    local p = ok and cfg.plugins[name]
+    for _, dep in ipairs(p and p.dependencies or {}) do
+      if not out[dep] then out[dep] = true; LC.plugin_deps(dep, out) end
+    end
+    return out
+  end
+
+  -- Find everything newer, without changing anything, and call back with a
+  -- list of items: { kind = "neovim" | "plugin", name, detail, … }. tags:
+  -- Neovim's release tags, oldest first (the command keeps them cached).
+  -- Plugins: lazy.nvim's check fetches each repository and records in
+  -- plugin._.updates where an update would move it (from/to commits).
+  function LC.check_updates(tags, cb)
+    local Provision = require("longhand.provision")   -- section 9, loaded by now
+    local items, problems = {}, {}
+    local newest = tags[#tags]
+    local cur, new = LC.parse_tag(LOCK.neovim), newest and LC.parse_tag(newest)
+    if new and cur and (new[1] > cur[1] or (new[1] == cur[1] and (new[2] > cur[2] or (new[2] == cur[2] and new[3] > cur[3])))) then
+      local minor = new[1] ~= cur[1] or new[2] ~= cur[2]
+      items[#items + 1] = { kind = "neovim", name = "Neovim", tag = newest,
+        detail = ("%s → %s%s"):format(LOCK.neovim, newest, minor and "   (new minor version: plugins not yet proven on it)" or "") }
+    end
+    local jobs = {}
+    jobs[#jobs + 1] = function(done)
+      local ok_lazy, manage = pcall(require, "lazy.manage")
+      if not ok_lazy then return done(false, "lazy.nvim is not available") end
+      manage.check({ show = false }):wait(Provision.main(function()
+        local cfg = require("lazy.core.config")
+        local names = vim.tbl_keys(cfg.plugins)
+        table.sort(names)
+        for _, name in ipairs(names) do
+          local p = cfg.plugins[name]
+          local up = p._.updates
+          if up and up.from and up.to and up.from.commit ~= up.to.commit then
+            local n = LC.git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
+            n = n and tonumber(n[1])
+            items[#items + 1] = { kind = "plugin", name = name,
+              detail = n and ("%d new commit%s"):format(n, n == 1 and "" or "s") or "new commits" }
+          end
+        end
+        done(true)
+      end))
+    end
+    Provision.all(jobs, function(results)
+      for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
+      -- Neovim first, then plugins sorted by name.
+      local order = { neovim = 1, plugin = 2 }
+      table.sort(items, function(a, b)
+        if a.kind ~= b.kind then return order[a.kind] < order[b.kind] end
+        return a.name < b.name
+      end)
+      cb(items, problems)
+    end)
+  end
+
+  -- Make the chosen items a candidate: the Neovim build (if chosen) goes in
+  -- place, then the chosen plugins are updated. Parsers follow
+  -- nvim-treesitter, whose plugin decides their versions. Calls back with the
+  -- problems met (none: an empty list); an error before the work starts is
+  -- raised, for the command to report.
+  function LC.apply_updates(chosen, scope, cb)
+    local Provision = require("longhand.provision")   -- section 9, loaded by now
+    do
+      local base = LC.gen_current() or LC.fail("no generation stored yet; :Longhand pin first")
+      local tag, plugins, parsers = LOCK.neovim, {}, false
+      for _, it in ipairs(chosen) do
+        if it.kind == "neovim" then tag = it.tag
+        else
+          plugins[#plugins + 1] = it.name
+          if it.name == "nvim-treesitter" then parsers = true end
+        end
+      end
+      if tag ~= LC.current_tag() then
+        LC.fetch_neovim(tag)
+        LC.use_neovim(tag)
+      end
+      LC.set_candidate({ base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
+      local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
+      LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
+
+      local jobs = {}
+      if #plugins > 0 then
+        jobs[#jobs + 1] = function(cb)
+          -- show = false: no :Lazy window; only the named plugins are updated.
+          require("lazy.manage").update({ show = false, plugins = plugins }):wait(function() cb(true) end)
+        end
+      end
+      local ok_ts, nts = pcall(require, "nvim-treesitter")
+      if parsers and ok_ts and #nts.get_installed("parsers") > 0 then
+        jobs[#jobs + 1] = function(cb)
+          local saved_cache = vim.env.XDG_CACHE_HOME
+          vim.env.XDG_CACHE_HOME = DIR.xdg
+          -- nvim-treesitter's update returns a task; :await(cb) calls back when
+          -- it ends (err is nil on success).
+          nts.update():await(Provision.main(function(e)
+            vim.env.XDG_CACHE_HOME = saved_cache
+            cb(not e, e and ("parsers: " .. tostring(e)) or nil)
+          end))
+        end
+      end
+      notify(("Updating %d item(s) …"):format(#chosen))
+      Provision.busy("update", true)
+      Provision.all(jobs, function(results)
+        Provision.busy("update", false)
+        local problems = {}
+        for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
+        cb(problems)
+      end)
+    end
+  end
+
   -- "pinned", "modified" or "candidate", with the reasons.
   function LC.generation_state()
     local cand = LC.candidate()
@@ -6606,117 +6722,16 @@ package.preload["longhand.commands"] = function()
     return tag_cache
   end
 
-  -- Plugins `name` depends on, directly or not, as declared in its spec
-  -- (lazy.nvim keeps `dependencies` as a list of plugin names).
-  local function plugin_deps(name, out)
-    out = out or {}
-    local ok, cfg = pcall(require, "lazy.core.config")
-    local p = ok and cfg.plugins[name]
-    for _, dep in ipairs(p and p.dependencies or {}) do
-      if not out[dep] then out[dep] = true; plugin_deps(dep, out) end
-    end
-    return out
-  end
+  -- Everything newer (LC.check_updates), against the cached release tags.
+  local function check_updates(cb) return LC.check_updates(release_tags(), cb) end
 
-  -- Find everything newer, without changing anything, and call back with a
-  -- list of items: { kind = "neovim" | "plugin", name, detail, … }.
-  -- Plugins: lazy.nvim's check fetches each repository and records in
-  -- plugin._.updates where an update would move it (from/to commits).
-  local function check_updates(cb)
-    local items, problems = {}, {}
-    local newest = release_tags()[#release_tags()]
-    local cur, new = LC.parse_tag(LOCK.neovim), newest and LC.parse_tag(newest)
-    if new and cur and (new[1] > cur[1] or (new[1] == cur[1] and (new[2] > cur[2] or (new[2] == cur[2] and new[3] > cur[3])))) then
-      local minor = new[1] ~= cur[1] or new[2] ~= cur[2]
-      items[#items + 1] = { kind = "neovim", name = "Neovim", tag = newest,
-        detail = ("%s → %s%s"):format(LOCK.neovim, newest, minor and "   (new minor version: plugins not yet proven on it)" or "") }
-    end
-    local jobs = {}
-    jobs[#jobs + 1] = function(done)
-      local ok_lazy, manage = pcall(require, "lazy.manage")
-      if not ok_lazy then return done(false, "lazy.nvim is not available") end
-      manage.check({ show = false }):wait(Provision.main(function()
-        local cfg = require("lazy.core.config")
-        local names = vim.tbl_keys(cfg.plugins)
-        table.sort(names)
-        for _, name in ipairs(names) do
-          local p = cfg.plugins[name]
-          local up = p._.updates
-          if up and up.from and up.to and up.from.commit ~= up.to.commit then
-            local n = LC.git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
-            n = n and tonumber(n[1])
-            items[#items + 1] = { kind = "plugin", name = name,
-              detail = n and ("%d new commit%s"):format(n, n == 1 and "" or "s") or "new commits" }
-          end
-        end
-        done(true)
-      end))
-    end
-    Provision.all(jobs, function(results)
-      for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
-      -- Neovim first, then plugins sorted by name.
-      local order = { neovim = 1, plugin = 2 }
-      table.sort(items, function(a, b)
-        if a.kind ~= b.kind then return order[a.kind] < order[b.kind] end
-        return a.name < b.name
-      end)
-      cb(items, problems)
-    end)
-  end
-
-  -- Make the chosen items a candidate: the Neovim build (if chosen) goes in
-  -- place, then the chosen plugins are updated. Parsers follow
-  -- nvim-treesitter, whose plugin decides their versions.
+  -- Make the chosen items a candidate (LC.apply_updates) and say how it went.
   local function apply_updates(chosen, scope)
-    local ok, err = pcall(function()
-      local base = LC.gen_current() or LC.fail("no generation stored yet; :Longhand pin first")
-      local tag, plugins, parsers = LOCK.neovim, {}, false
-      for _, it in ipairs(chosen) do
-        if it.kind == "neovim" then tag = it.tag
-        else
-          plugins[#plugins + 1] = it.name
-          if it.name == "nvim-treesitter" then parsers = true end
-        end
-      end
-      if tag ~= LC.current_tag() then
-        LC.fetch_neovim(tag)
-        LC.use_neovim(tag)
-      end
-      LC.set_candidate({ base = base, prev = LOCK.neovim, new = tag, scope = scope, count = #chosen })
-      local names = vim.tbl_map(function(it) return it.kind == "neovim" and ("nvim " .. it.tag) or it.name end, chosen)
-      LC.history("update", ("%s (candidate)"):format(table.concat(names, ", ")))
-
-      local jobs = {}
-      if #plugins > 0 then
-        jobs[#jobs + 1] = function(cb)
-          -- show = false: no :Lazy window; only the named plugins are updated.
-          require("lazy.manage").update({ show = false, plugins = plugins }):wait(function() cb(true) end)
-        end
-      end
-      local ok_ts, nts = pcall(require, "nvim-treesitter")
-      if parsers and ok_ts and #nts.get_installed("parsers") > 0 then
-        jobs[#jobs + 1] = function(cb)
-          local saved_cache = vim.env.XDG_CACHE_HOME
-          vim.env.XDG_CACHE_HOME = DIR.xdg
-          -- nvim-treesitter's update returns a task; :await(cb) calls back when
-          -- it ends (err is nil on success).
-          nts.update():await(Provision.main(function(e)
-            vim.env.XDG_CACHE_HOME = saved_cache
-            cb(not e, e and ("parsers: " .. tostring(e)) or nil)
-          end))
-        end
-      end
-      notify(("Updating %d item(s) …"):format(#chosen))
-      Provision.busy("update", true)
-      Provision.all(jobs, function(results)
-        Provision.busy("update", false)
-        local problems = {}
-        for _, r in ipairs(results) do if not r.ok and r.why then problems[#problems + 1] = r.why end end
-        -- One line (a longer message brings up "Press ENTER").
-        notify(#problems == 0 and "Candidate ready. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."
-          or ("Candidate ready with problems: %s"):format(table.concat(problems, "; ")),
-          #problems == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
-      end)
+    local ok, err = pcall(LC.apply_updates, chosen, scope, function(problems)
+      -- One line (a longer message brings up "Press ENTER").
+      notify(#problems == 0 and "Candidate ready. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."
+        or ("Candidate ready with problems: %s"):format(table.concat(problems, "; ")),
+        #problems == 0 and vim.log.levels.INFO or vim.log.levels.WARN)
     end)
     if not ok then notify("Update failed: " .. tostring(err), vim.log.levels.ERROR) end
   end
@@ -6738,7 +6753,7 @@ package.preload["longhand.commands"] = function()
       local needed_by = {}   -- dependency -> the ticked plugin needing it
       for i, it in ipairs(items) do
         if on[i] and it.kind == "plugin" then
-          for dep in pairs(plugin_deps(it.name)) do needed_by[dep] = needed_by[dep] or it.name end
+          for dep in pairs(LC.plugin_deps(it.name)) do needed_by[dep] = needed_by[dep] or it.name end
         end
       end
       local lines = vim.list_extend({}, head)
@@ -6759,7 +6774,7 @@ package.preload["longhand.commands"] = function()
       if not items[i] then return end
       on[i] = not on[i]
       if on[i] and items[i].kind == "plugin" then
-        for dep in pairs(plugin_deps(items[i].name)) do
+        for dep in pairs(LC.plugin_deps(items[i].name)) do
           if index[dep] then on[index[dep]] = true end
         end
       end
