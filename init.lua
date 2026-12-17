@@ -4277,7 +4277,45 @@ package.preload["longhand.provision"] = function()
       end, 1500)
     end,
   })
-  return { python_cmd = python_cmd, ensure_runtime = ensure_runtime, mason_install = mason_install, with_fzf = with_fzf, P = P, finder_open = finder_open, fzf_cmd = fzf_cmd, inflight = inflight, ensure_lang = ensure_lang, ensure_portable = ensure_portable, PORTABLE = PORTABLE, offer_sysdep = offer_sysdep, once = once, busy = busy, main = main, all = all, float_term = float_term, SYSDEPS = SYSDEPS, sysdep_command = sysdep_command, cmd_major_version = cmd_major_version, jdk_home_from = jdk_home_from, JDK_DIR = JDK_DIR, java_major = java_major, ts_installed = ts_installed }
+
+  -- Rebuild every installed parser: they are compiled against one Neovim.
+  local function rebuild_parsers(cb)
+    local ok, nts = pcall(require, "nvim-treesitter")
+    if not ok then return cb(false, "nvim-treesitter is not available") end
+    local list = nts.get_installed("parsers")
+    if #list == 0 then return cb(true) end
+    offer_sysdep("cc", function(cc_ok, why)
+      if not cc_ok then return cb(false, why) end
+      once("parsers:rebuild", function(done)
+        busy("parsers", true)
+        local saved_cache = vim.env.XDG_CACHE_HOME
+        vim.env.XDG_CACHE_HOME = DIR.xdg
+        nts.install(list, { force = true }):await(main(function(err)
+          vim.env.XDG_CACHE_HOME = saved_cache
+          busy("parsers", false)
+          done(not err, err and tostring(err) or nil)
+        end))
+      end, cb)
+    end)
+  end
+
+  -- A switch to another Neovim left the parsers to be rebuilt by the new one.
+  -- VimEnter fires once start-up is complete (plugins loaded, UI ready);
+  -- the work waits a further 800 ms (defer_fn) so the editor appears first.
+  vim.api.nvim_create_autocmd("VimEnter", {
+    once = true,
+    callback = function()
+      if HEADLESS or not LC.pending().parsers then return end
+      vim.defer_fn(function()
+        notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
+        rebuild_parsers(function(ok, why)
+          if ok then LC.clear_pending("parsers"); notify("Parsers rebuilt.")
+          else notify("Parser rebuild failed: " .. tostring(why) .. " — :Longhand sync retries.", vim.log.levels.WARN) end
+        end)
+      end, 800)
+    end,
+  })
+  return { python_cmd = python_cmd, ensure_runtime = ensure_runtime, mason_install = mason_install, with_fzf = with_fzf, P = P, finder_open = finder_open, fzf_cmd = fzf_cmd, inflight = inflight, ensure_lang = ensure_lang, ensure_portable = ensure_portable, PORTABLE = PORTABLE, offer_sysdep = offer_sysdep, once = once, busy = busy, main = main, all = all, float_term = float_term, SYSDEPS = SYSDEPS, sysdep_command = sysdep_command, cmd_major_version = cmd_major_version, jdk_home_from = jdk_home_from, JDK_DIR = JDK_DIR, java_major = java_major, ts_installed = ts_installed, rebuild_parsers = rebuild_parsers }
 end
 local Provision = require("longhand.provision")
 
@@ -6429,44 +6467,6 @@ package.preload["longhand.commands"] = function()
     return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
   end
 
-  -- Rebuild every installed parser: they are compiled against one Neovim.
-  local function rebuild_parsers(cb)
-    local ok, nts = pcall(require, "nvim-treesitter")
-    if not ok then return cb(false, "nvim-treesitter is not available") end
-    local list = nts.get_installed("parsers")
-    if #list == 0 then return cb(true) end
-    Provision.offer_sysdep("cc", function(cc_ok, why)
-      if not cc_ok then return cb(false, why) end
-      Provision.once("parsers:rebuild", function(done)
-        Provision.busy("parsers", true)
-        local saved_cache = vim.env.XDG_CACHE_HOME
-        vim.env.XDG_CACHE_HOME = DIR.xdg
-        nts.install(list, { force = true }):await(Provision.main(function(err)
-          vim.env.XDG_CACHE_HOME = saved_cache
-          Provision.busy("parsers", false)
-          done(not err, err and tostring(err) or nil)
-        end))
-      end, cb)
-    end)
-  end
-
-  -- A switch to another Neovim left the parsers to be rebuilt by the new one.
-  -- VimEnter fires once start-up is complete (plugins loaded, UI ready);
-  -- the work waits a further 800 ms (defer_fn) so the editor appears first.
-  vim.api.nvim_create_autocmd("VimEnter", {
-    once = true,
-    callback = function()
-      if HEADLESS or not LC.pending().parsers then return end
-      vim.defer_fn(function()
-        notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
-        rebuild_parsers(function(ok, why)
-          if ok then LC.clear_pending("parsers"); notify("Parsers rebuilt.")
-          else notify("Parser rebuild failed: " .. tostring(why) .. " — :Longhand sync retries.", vim.log.levels.WARN) end
-        end)
-      end, 800)
-    end,
-  })
-
   -- :Longhand sync — make the plugins match the LOCK, fetch the command-line tools,
   -- and rebuild parsers left for the Neovim now in place.
   -- The installer and every switch run it under the new Neovim, headless.
@@ -6520,7 +6520,7 @@ package.preload["longhand.commands"] = function()
     end
     wait_until_idle()
     if LC.pending().parsers then
-      rebuild_parsers(function(ok, why)
+      Provision.rebuild_parsers(function(ok, why)
         if ok then LC.clear_pending("parsers") else notify("Parser rebuild: " .. tostring(why), vim.log.levels.WARN) end
       end)
       wait_until_idle()
