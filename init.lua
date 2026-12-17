@@ -1295,6 +1295,62 @@ do
     return cand and cand.base or LC.gen_current(), cand ~= nil
   end
 
+  -- `git -C dir args…`, its output lines; nil when git fails (e.g. a commit that
+  -- is not in the local history).
+  function LC.git_lines(dir, args)
+    local r = Proc.run(vim.list_extend({ "git", "-C", dir }, args), { text = true })
+    if r.code ~= 0 then return nil end
+    return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
+  end
+
+  LC.DIFF_SUBJECTS = 6   -- commit subjects shown per plugin
+
+  -- A plugin's directory: from lazy.nvim's spec, else its default place.
+  function LC.plugin_dir(name)
+    local ok, cfg = pcall(require, "lazy.core.config")
+    local p = ok and cfg.plugins[name]
+    return p and p.dir or joinpath(DIR.data, "lazy", name)
+  end
+
+  -- How one plugin moved from commit `old` to `new`: a summary, then the
+  -- subjects of the newest commits (or of those undone, when it went back).
+  function LC.plugin_moves(name, old, new)
+    local dir = LC.plugin_dir(name)
+    local function count(range)
+      local out = LC.git_lines(dir, { "rev-list", "--count", range })
+      return out and tonumber(out[1])
+    end
+    local fwd, back = count(old .. ".." .. new), count(new .. ".." .. old)
+    if not fwd or not back then return "history not available locally", {} end
+    local range = fwd > 0 and (old .. ".." .. new) or (new .. ".." .. old)
+    local subjects = LC.git_lines(dir, { "log", "--format=%h %s", "-n", tostring(LC.DIFF_SUBJECTS), range }) or {}
+    local total = fwd > 0 and fwd or back
+    if total > #subjects then subjects[#subjects + 1] = ("… %d more"):format(total - #subjects) end
+    local what = fwd > 0 and ("%d new commit%s"):format(fwd, fwd == 1 and "" or "s")
+      or ("%d commit%s back"):format(back, back == 1 and "" or "s")
+    if fwd > 0 and back > 0 then what = what .. (", %d dropped (history rewritten)"):format(back) end
+    return what, subjects
+  end
+
+  -- :Longhand export, once the command has settled the directory and any
+  -- overwrite: generation `gen` as dir/init.lua, with every generation under
+  -- dir/generations when with_history. The bootstrap scripts kept at install
+  -- time go along, so the other machine needs no Neovim beforehand; returns
+  -- the names of those copied.
+  function LC.export(dir, gen, with_history)
+    write_file(joinpath(dir, "init.lua"), LC.gen_text(gen))
+    if with_history then
+      for _, name in ipairs(LC.gen_list()) do write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
+    end
+    local scripts = {}
+    for _, name in ipairs(LC.SCRIPTS) do
+      local text = read_file(joinpath(DIR.boot, name))
+      if text then write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
+    end
+    LC.history("export", gen .. " → " .. dir)
+    return scripts
+  end
+
   -- "pinned", "modified" or "candidate", with the reasons.
   function LC.generation_state()
     local cand = LC.candidate()
@@ -6459,14 +6515,6 @@ package.preload["longhand.commands"] = function()
     return t
   end
 
-  -- `git -C dir args…`, its output lines; nil when git fails (e.g. a commit that
-  -- is not in the local history).
-  local function git_lines(dir, args)
-    local r = Proc.run(vim.list_extend({ "git", "-C", dir }, args), { text = true })
-    if r.code ~= 0 then return nil end
-    return vim.split(vim.trim(r.stdout), "\n", { trimempty = true })
-  end
-
   -- :Longhand sync — make the plugins match the LOCK, fetch the command-line tools,
   -- and rebuild parsers left for the Neovim now in place.
   -- The installer and every switch run it under the new Neovim, headless.
@@ -6495,7 +6543,7 @@ package.preload["longhand.commands"] = function()
       for name, want in pairs(LOCK.plugins) do
         local dir = joinpath(DIR.data, "lazy", name)
         if want.commit and uv.fs_stat(dir) then
-          local head = git_lines(dir, { "rev-parse", "HEAD" })
+          local head = LC.git_lines(dir, { "rev-parse", "HEAD" })
           if not (head and head[1] == want.commit) then moved[#moved + 1] = name end
         end
       end
@@ -6595,7 +6643,7 @@ package.preload["longhand.commands"] = function()
           local p = cfg.plugins[name]
           local up = p._.updates
           if up and up.from and up.to and up.from.commit ~= up.to.commit then
-            local n = git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
+            local n = LC.git_lines(p.dir, { "rev-list", "--count", up.from.commit .. ".." .. up.to.commit })
             n = n and tonumber(n[1])
             items[#items + 1] = { kind = "plugin", name = name,
               detail = n and ("%d new commit%s"):format(n, n == 1 and "" or "s") or "new commits" }
@@ -6910,18 +6958,7 @@ package.preload["longhand.commands"] = function()
     local dest = joinpath(dir, "init.lua")
     local existing = Fs.read_file(dest)
     if existing and Fs.norm(existing) ~= LC.gen_text(gen) and not LC.ask(dest .. " exists. Overwrite it?", false) then return end
-    Fs.write_file(dest, LC.gen_text(gen))
-    if with_history then
-      for _, name in ipairs(LC.gen_list()) do Fs.write_file(joinpath(dir, "generations", name), LC.gen_text(name)) end
-    end
-    -- The bootstrap scripts kept at install time go along, so the other
-    -- machine needs no Neovim beforehand.
-    local scripts = {}
-    for _, name in ipairs(LC.SCRIPTS) do
-      local text = Fs.read_file(joinpath(DIR.boot, name))
-      if text then Fs.write_file(joinpath(dir, name), text); scripts[#scripts + 1] = name end
-    end
-    LC.history("export", gen .. " → " .. dir)
+    local scripts = LC.export(dir, gen, with_history)
     local how = #scripts > 0 and ("sh %s (Windows: install.ps1)"):format(joinpath(dir, "install.sh"))
       or ("nvim -l %s install"):format(dest)
     notify(("Exported generation %s to %s%s. On the other machine: %s"):format(
@@ -7258,35 +7295,6 @@ package.preload["longhand.commands"] = function()
   -- :Longhand rollback, and does the same for unpinned changes made by hand.
   -- Commit subjects come from the plugins' local git history (an update has
   -- already fetched them), so no network is needed.
-  local DIFF_SUBJECTS = 6   -- commit subjects shown per plugin
-
-  -- A plugin's directory: from lazy.nvim's spec, else its default place.
-  local function plugin_dir(name)
-    local ok, cfg = pcall(require, "lazy.core.config")
-    local p = ok and cfg.plugins[name]
-    return p and p.dir or joinpath(DIR.data, "lazy", name)
-  end
-
-  -- How one plugin moved from commit `old` to `new`: a summary, then the
-  -- subjects of the newest commits (or of those undone, when it went back).
-  local function plugin_moves(name, old, new)
-    local dir = plugin_dir(name)
-    local function count(range)
-      local out = git_lines(dir, { "rev-list", "--count", range })
-      return out and tonumber(out[1])
-    end
-    local fwd, back = count(old .. ".." .. new), count(new .. ".." .. old)
-    if not fwd or not back then return "history not available locally", {} end
-    local range = fwd > 0 and (old .. ".." .. new) or (new .. ".." .. old)
-    local subjects = git_lines(dir, { "log", "--format=%h %s", "-n", tostring(DIFF_SUBJECTS), range }) or {}
-    local total = fwd > 0 and fwd or back
-    if total > #subjects then subjects[#subjects + 1] = ("… %d more"):format(total - #subjects) end
-    local what = fwd > 0 and ("%d new commit%s"):format(fwd, fwd == 1 and "" or "s")
-      or ("%d commit%s back"):format(back, back == 1 and "" or "s")
-    if fwd > 0 and back > 0 then what = what .. (", %d dropped (history rewritten)"):format(back) end
-    return what, subjects
-  end
-
   sub("diff", function()
     local state = LC.generation_state()   -- also refreshes lazy.nvim's lockfile
     local gen = LC.gen_current()
@@ -7334,7 +7342,7 @@ package.preload["longhand.commands"] = function()
       elseif not new then
         block[#block + 1] = ("  %-24s removed (was %s)"):format(name, short(old))
       else
-        local what, subjects = plugin_moves(name, old, new)
+        local what, subjects = LC.plugin_moves(name, old, new)
         block[#block + 1] = ("  %-24s %s → %s   %s"):format(name, short(old), short(new), what)
         for _, s in ipairs(subjects) do block[#block + 1] = "      " .. s end
       end
