@@ -6973,14 +6973,17 @@ package.preload["longhand.commands"] = function()
     end
     -- Never overwrite edits you have not saved: bufnr(path) is -1 when the file
     -- is not open; vim.bo[buf].modified is the buffer's 'modified' flag.
-    local buf = vim.fn.bufnr(FILE.init)
-    if buf ~= -1 and vim.bo[buf].modified then
-      return notify("init.lua has unsaved changes in a buffer: write or discard them first.", vim.log.levels.WARN)
+    local function unsaved()
+      local buf = vim.fn.bufnr(FILE.init)
+      return buf ~= -1 and vim.bo[buf].modified
     end
-    local text = Fs.read_file(FILE.init) or ""
-    local _, at = Source.span(text, "PLUGINS")   -- the newline before the END line
-    if not at then
-      return notify("init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand.", vim.log.levels.ERROR)
+    local UNSAVED = "init.lua has unsaved changes in a buffer: write or discard them first."
+    local NO_MARKER = "init.lua has no " .. PLUGINS_END .. " marker (section 12); add the spec by hand."
+    -- Checked now, so a mistake shows at once rather than after the network;
+    -- checked again below, against the file as it is when it is written.
+    if unsaved() then return notify(UNSAVED, vim.log.levels.WARN) end
+    if not Source.span(Fs.read_file(FILE.init) or "", "PLUGINS") then
+      return notify(NO_MARKER, vim.log.levels.ERROR)
     end
 
     notify("Checking " .. url .. " …")
@@ -7002,11 +7005,22 @@ package.preload["longhand.commands"] = function()
         "    -- opts = {},",
         "  },",
       }
-      -- Insert before the line holding the end marker (at points at its newline).
-      local new = text:sub(1, at) .. table.concat(spec, "\n"):sub(2) .. "\n" .. text:sub(at + 1)
-      Fs.write_atomic(FILE.init, new)
-      -- Line of the new spec's "{", for the cursor: count the newlines before it.
-      local line = select(2, text:sub(1, at):gsub("\n", "")) + 2
+      -- init.lua may have changed while ls-remote ran (saved from a buffer,
+      -- :Longhand pin): the spec goes into the file as it is now, read again
+      -- here, never into the copy read before the wait.
+      if unsaved() then return notify(UNSAVED, vim.log.levels.WARN) end
+      local line, problem
+      local ok, err = pcall(Source.edit_init, function(text)
+        local _, at = Source.span(text, "PLUGINS")   -- the newline before the END line
+        if not at then problem = NO_MARKER; return end
+        if text:find(source, 1, true) then problem = name .. " is already declared in init.lua."; return end
+        -- Line of the new spec's "{", for the cursor: count the newlines before it.
+        line = select(2, text:sub(1, at):gsub("\n", "")) + 2
+        -- Insert before the line holding the end marker (at points at its newline).
+        return text:sub(1, at) .. table.concat(spec, "\n"):sub(2) .. "\n" .. text:sub(at + 1)
+      end)
+      if not ok then return notify("Could not write init.lua: " .. tostring(err), vim.log.levels.ERROR) end
+      if problem then return notify(problem, vim.log.levels.WARN) end
       LC.history("add", name)
 
       -- A fresh headless Neovim reads the new spec; "Lazy! install" (! = wait
