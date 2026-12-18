@@ -3827,6 +3827,8 @@ package.preload["longhand.provision"] = function()
   end
 
   -- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
+  -- A line it returns (and a log level) is for the user: shown once the window
+  -- is closed, since while you are in it "-- TERMINAL --" covers the command line.
   local function float_term(cmd, title, on_exit)
     -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
     local buf = vim.api.nvim_create_buf(false, true)
@@ -3878,7 +3880,11 @@ package.preload["longhand.provision"] = function()
             vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true,
               callback = function() vim.schedule(close) end })
           end
-          on_exit(code)
+          local line, level = on_exit(code)
+          if not line then return end
+          if vim.api.nvim_get_current_win() ~= win then return notify(line, level) end   -- you are elsewhere
+          vim.api.nvim_create_autocmd("WinClosed", { pattern = tostring(win), once = true,
+            callback = function() vim.schedule(function() notify(line, level) end) end })
         end)
       end,
     })
@@ -3910,8 +3916,8 @@ package.preload["longhand.provision"] = function()
           float_term(cmd, "Installing " .. key, function(code)
             if code == 0 and dep:ok() then
               Platform.record("system-packages.tsv", OS, dep.apt or key, cmd)
-              notify("Installed " .. dep.what .. ".")
               done(true)
+              return "Installed " .. dep.what .. "."
             else
               done(false, "installing " .. dep.what .. " failed")
             end
@@ -6780,11 +6786,11 @@ package.preload["longhand.commands"] = function()
     -- "+cmd" runs an Ex command after start-up; "+qa" quits when it is done.
     local sync = { LC.current_exe(), "--headless", "+Longhand sync", "+qa" }
     local function done(code)
-      notify(("Now on generation %s%s. Restart Neovim to use it.%s"):format(name,
+      return ("Now on generation %s%s. Restart Neovim to use it.%s"):format(name,
         code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)",
-        tidied and " " .. tidied or ""))
+        tidied and " " .. tidied or "")
     end
-    if HEADLESS then return done(Proc.run(sync).code) end
+    if HEADLESS then return notify(done(Proc.run(sync).code)) end
     Provision.float_term(sync, action .. " → " .. name, done)
   end
 
@@ -6979,17 +6985,16 @@ package.preload["longhand.commands"] = function()
     local function done(code)
       local cand = LC.candidate()
       if code == 0 and cand and cand.scope == "release" then
-        notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
+        return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
       elseif code == 0 then
-        notify("Longhand update: nothing changed (its window says why; q closes it).")
-      else
-        notify("Longhand update failed: its window says why (q closes it).", vim.log.levels.WARN)
+        return "Longhand update: nothing changed (its window said why)."
       end
+      return "Longhand update failed: its window said why.", vim.log.levels.WARN
     end
     if HEADLESS then
       local r = Proc.run(args, { text = true })
       io.stdout:write(r.stdout or "", r.stderr or "")
-      return done(r.code)
+      return notify(done(r.code))
     end
     Provision.float_term(args, "Longhand update", done)
   end, { nargs = "?", usage = "[vX.Y.Z]", desc = "Move to a published release of Longhand (newest, or vX.Y.Z) as a candidate" })
@@ -7162,7 +7167,7 @@ package.preload["longhand.commands"] = function()
       local origin = vim.api.nvim_get_current_win()   -- init.lua opens here, not in the float
       local function done(code)
         if code ~= 0 then
-          return notify("Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN)
+          return "Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN
         end
         if not HEADLESS and vim.api.nvim_win_is_valid(origin) then
           -- bang = true: reload from disk (the buffer, if open, has no unsaved
@@ -7172,9 +7177,9 @@ package.preload["longhand.commands"] = function()
             pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
           end)
         end
-        notify(("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name))
+        return ("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name)
       end
-      if HEADLESS then return done(Proc.run(cmd).code) end
+      if HEADLESS then return notify(done(Proc.run(cmd).code)) end
       Provision.float_term(cmd, "Longhand add → " .. name, done)
     end)
   end
