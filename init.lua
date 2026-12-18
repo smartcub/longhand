@@ -213,6 +213,7 @@ local SETTINGS = {
   format_on_save  = true,    -- toggle at runtime with <leader>tf
   snippet_tab     = true,    -- <Tab> in a snippet jumps to the next field; false: it picks from the menu first
   swapfile        = true,    -- swap files (unsaved changes survive a crash); false: none at all
+  keep_generations = 10,     -- pinned generations kept, and set-aside init.lua files; false: all
   show_trailing   = true,    -- show trailing whitespace as · (<leader>cw removes it)
   unix_eol        = true,    -- saving turns Windows line endings (CRLF) into LF; false: kept
   project_hint    = true,    -- one line when a language server cannot find your project's headers or packages
@@ -749,7 +750,10 @@ package.preload["longhand.fs"] = function()
   local function lexists(p) return uv.fs_lstat(p) ~= nil end
   local function is_dir(p) local st = uv.fs_stat(p); return st ~= nil and st.type == "directory" end
   local function is_link(p) local st = uv.fs_lstat(p); return st ~= nil and st.type == "link" end
-  local function norm(s) return (tostring(s or ""):gsub("\r\n", "\n")) end
+  local function norm(s)
+    s = tostring(s or "")
+    return s:find("\r", 1, true) and (s:gsub("\r\n", "\n")) or s   -- scanning is cheap, rewriting is not
+  end
   local function read_file(p)
     local f = io.open(p, "rb")
     if not f then return nil end
@@ -1193,9 +1197,19 @@ do
     local all = LC.gen_list()
     return all[#all]
   end
-  local function gen_find(text)
+  -- A text without the time it was pinned: two pins of the same state differ
+  -- only there.
+  local function state_of(text)
+    text = norm(text)
+    local a, b = text:find('\n  pinned = "[^"\n]*",\n')
+    return a and text:sub(1, a) .. text:sub(b + 1) or text
+  end
+  -- The generation with this text; `loose`: or this state.
+  local function gen_find(text, loose)
+    local want = loose and state_of(text) or text
     for _, name in ipairs(LC.gen_list()) do
-      if LC.gen_text(name) == text then return name end
+      local t = LC.gen_text(name)
+      if t and (loose and state_of(t) or t) == want then return name end
     end
   end
   -- Store a text as a generation (or find the identical one) and make it current.
@@ -1205,10 +1219,89 @@ do
     if not name then
       local lk = LC.lock_from_text(text) or {}
       name = ("%s_nvim-%s.lua"):format(os.date("%Y%m%d-%H%M%S"), lk.neovim or "unknown")
-      write_file(gen_path(name), text)
+      write_atomic(gen_path(name), text)   -- never half a generation, even after Ctrl+C
     end
     write_atomic(joinpath(DIR.records, "generation"), name .. "\n")
     return name
+  end
+
+  -- Keep generations/ and rejected/ to SETTINGS.keep_generations files each.
+  -- Never removed: the generation in effect and the one before it. Files that
+  -- differ only in when they were pinned are one state: one of those two is
+  -- kept, else the newest. Called
+  -- last, after everything else is written, so an interruption can only leave
+  -- files over. Returns a line for the user when something was removed.
+  local KEEP = SETTINGS.keep_generations
+  if KEEP ~= false and not (type(KEEP) == "number" and KEEP >= 1 and KEEP % 1 == 0) then
+    Platform.settings_problem(("SETTINGS.keep_generations = %s: use a whole number from 1, or false; keeping every generation.")
+      :format(vim.inspect(KEEP)))
+    KEEP = false
+  end
+  LC.KEEP = KEEP
+  -- The init.lua files set aside in rejected/, oldest first.
+  function LC.set_aside()
+    local t = {}
+    for name in vim.fs.dir(DIR.rejected) do
+      if name:match("^init%.lua%.%d+%-%d+$") then t[#t + 1] = name end
+    end
+    table.sort(t)
+    return t
+  end
+  local function tidy()
+    local removed = { 0, 0 }
+    local function remove(i, p) if os.remove(p) then removed[i] = removed[i] + 1 end end
+    -- Leftovers of a write cut short; a minute old, so not another Nvim's.
+    for _, d in ipairs({ DIR.gens, DIR.rejected }) do
+      for name in vim.fs.dir(d) do
+        local p = joinpath(d, name)
+        local st = name:match("%.tmp$") and uv.fs_stat(p)
+        if st and st.mtime.sec < os.time() - 60 then os.remove(p) end
+      end
+    end
+    local gens, protect = LC.gen_list(), {}
+    local cur = LC.gen_current()
+    for i, name in ipairs(gens) do
+      if name == cur then protect[name], protect[gens[i - 1] or name] = true, true end
+    end
+    -- Each file is read once and its state becomes a table key: equal states meet there, nothing is
+    -- compared pair by pair. Newest first: a state already kept makes its
+    -- copies go, then KEEP states stay. Set-aside files come second, so one
+    -- equal to a kept generation goes too: :Longhand switch brings it back.
+    local seen = {}
+    local function prune(dir, names, keep, i)
+      local state, left = {}, KEEP
+      for _, name in ipairs(names) do
+        local text = read_file(joinpath(dir, name))
+        state[name] = text and state_of(text) or name
+        if keep[name] then seen[state[name]] = true end
+      end
+      for k = #names, 1, -1 do
+        local name = names[k]
+        if keep[name] then
+          left = left - 1
+        elseif seen[state[name]] or left <= 0 then
+          remove(i, joinpath(dir, name))
+        else
+          seen[state[name]], left = true, left - 1
+        end
+      end
+    end
+    prune(DIR.gens, gens, protect, 1)
+    prune(DIR.rejected, LC.set_aside(), {}, 2)
+    local what = {}
+    for i, unit in ipairs({ { "old generation", "old generations" }, { "set-aside file", "set-aside files" } }) do
+      if removed[i] > 0 then what[#what + 1] = ("%d %s"):format(removed[i], unit[removed[i] == 1 and 1 or 2]) end
+    end
+    if #what == 0 then return end
+    LC.history("tidy", table.concat(what, ", "))
+    return ("Removed %s."):format(table.concat(what, " and "))
+  end
+  -- Tidying never makes the operation before it fail: what is not removed
+  -- now is removed next time.
+  function LC.tidy()
+    if not KEEP then return end
+    local ok, line = pcall(tidy)
+    return ok and line or nil
   end
   LC.gen_find, LC.gen_path = gen_find, gen_path
 
@@ -1284,7 +1377,7 @@ do
     if LC.undeclared_plugins() > 0 then pcall(function() require("lazy.manage").clean({ wait = true, show = false }) end) end
     LC.history("pin", name)
     LOCK = lk   -- this session now agrees with the file
-    return name, lk
+    return name, lk, LC.tidy()
   end
 
   -- Where :Longhand rollback goes: the generation a candidate started from,
@@ -1505,11 +1598,13 @@ do
   end
 
   -- Set an unpinned init.lua aside before replacing it.
-  local function keep_rejected(text)
-    if not text or gen_find(norm(text)) then return end
+  local function keep_rejected(text, quiet)
+    -- A state a generation holds is not set aside: :Longhand switch brings it back.
+    if not text or gen_find(norm(text), KEEP) then return end
     local p = joinpath(DIR.rejected, "init.lua." .. os.date("%Y%m%d-%H%M%S"))
-    write_file(p, text)
-    LC.warn("Your unpinned init.lua was set aside as " .. p)
+    write_atomic(p, text)
+    if not quiet then LC.warn("Your unpinned init.lua was set aside as " .. p) end
+    return p
   end
 
   -- Make a stored generation the live one: its Neovim, its init.lua, its
@@ -1521,7 +1616,7 @@ do
     -- A release being tried wrote init.lua itself (LC.release_update); what
     -- the user had before it is the generation it started from.
     local cand = LC.candidate()
-    if not (cand and cand.scope == "release") then keep_rejected(read_file(FILE.init)) end
+    local aside = not (cand and cand.scope == "release") and keep_rejected(read_file(FILE.init), true) or nil
     LC.fetch_neovim(lk.neovim)
     LC.use_neovim(lk.neovim)
     write_atomic(FILE.init, text)
@@ -1531,7 +1626,7 @@ do
     -- The Neovim running this code keeps its build until the next pin or
     -- switch: deleting a live runtime pulls the floor from under it.
     LC.prune_builds({ [lk.neovim] = true, [LC.running_tag()] = true })
-    return lk
+    return lk, aside   -- where the unpinned init.lua went, if anywhere: the caller says so
   end
 
   -- Run :Longhand sync with the live Neovim on this terminal (installer, import).
@@ -2289,7 +2384,8 @@ do
         -- switch() brings back that generation's Neovim (downloading it if it
         -- was pruned), init.lua and plugin lock; restore() then undoes the
         -- rest to the byte (records, the new generation file, …).
-        LC.switch(before)
+        local _, aside = LC.switch(before)
+        if aside then LC.warn("Your unpinned init.lua was set aside as " .. aside) end
         restore()
         if before_tag ~= lk.neovim then   -- parsers may have been rebuilt for the other Neovim
           LC.mark_pending("parsers")
@@ -2303,12 +2399,15 @@ do
         end
       end
       local name = LC.gen_add(text)
-      LC.switch(name)
+      local _, aside = LC.switch(name)
+      if aside then LC.warn("Your unpinned init.lua was set aside as " .. aside) end
       keep_scripts(src)
       for _, r in ipairs(pending) do Platform.record(unpack(r)) end
       LC.history("import", name)
       LC.sync_here()
       end_journal()
+      local tidied = LC.tidy()   -- after end_journal: an undo cannot bring back what it removes
+      if tidied then LC.say(tidied) end
       LC.say("Done. Generation in effect: " .. name)
       return
     end
@@ -2427,6 +2526,8 @@ do
     -- 9. Plugins and the command-line tools, installed by the pinned Neovim itself.
     LC.sync_here()
     end_journal()
+    local tidied = LC.tidy()   -- after end_journal, as above
+    if tidied then LC.say(tidied) end
     if drop_trash then rm(DIR.trash) end
     LC.say("Installed. Generation in effect: " .. name)
     if #backups > 0 then   -- only when step 4 actually set something aside
@@ -3749,6 +3850,8 @@ package.preload["longhand.provision"] = function()
   end
 
   -- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
+  -- A line it returns (and a log level) is for the user: shown once the window
+  -- is closed, since while you are in it "-- TERMINAL --" covers the command line.
   local function float_term(cmd, title, on_exit)
     -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
     local buf = vim.api.nvim_create_buf(false, true)
@@ -3800,7 +3903,11 @@ package.preload["longhand.provision"] = function()
             vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true,
               callback = function() vim.schedule(close) end })
           end
-          on_exit(code)
+          local line, level = on_exit(code)
+          if not line then return end
+          if vim.api.nvim_get_current_win() ~= win then return notify(line, level) end   -- you are elsewhere
+          vim.api.nvim_create_autocmd("WinClosed", { pattern = tostring(win), once = true,
+            callback = function() vim.schedule(function() notify(line, level) end) end })
         end)
       end,
     })
@@ -3832,8 +3939,8 @@ package.preload["longhand.provision"] = function()
           float_term(cmd, "Installing " .. key, function(code)
             if code == 0 and dep:ok() then
               Platform.record("system-packages.tsv", OS, dep.apt or key, cmd)
-              notify("Installed " .. dep.what .. ".")
               done(true)
+              return "Installed " .. dep.what .. "."
             else
               done(false, "installing " .. dep.what .. " failed")
             end
@@ -6694,17 +6801,21 @@ package.preload["longhand.commands"] = function()
 
   -- Switch the live generation, then sync it in a window you can watch.
   local function go_to_generation(name, action)
-    local ok, err = pcall(LC.switch, name)
+    local ok, err, aside = pcall(LC.switch, name)
     if not ok then return notify(action .. " failed: " .. tostring(err), vim.log.levels.ERROR) end
     LC.history(action, name)
+    local tidied = LC.tidy()
     -- A new process: the Neovim and init.lua just switched to, run headless.
     -- "+cmd" runs an Ex command after start-up; "+qa" quits when it is done.
     local sync = { LC.current_exe(), "--headless", "+Longhand sync", "+qa" }
     local function done(code)
-      notify(("Now on generation %s%s. Restart Neovim to use it."):format(name,
-        code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)"))
+      -- The set-aside line was shown before the window covered it: say it again.
+      return ("Now on generation %s%s. Restart Neovim to use it.%s%s"):format(name,
+        code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)",
+        tidied and " " .. tidied or "",
+        aside and "\nYour unpinned init.lua was set aside as " .. vim.fn.fnamemodify(aside, ":~") or "")
     end
-    if HEADLESS then return done(Proc.run(sync).code) end
+    if HEADLESS then return notify(done(Proc.run(sync).code)) end
     Provision.float_term(sync, action .. " → " .. name, done)
   end
 
@@ -6899,17 +7010,16 @@ package.preload["longhand.commands"] = function()
     local function done(code)
       local cand = LC.candidate()
       if code == 0 and cand and cand.scope == "release" then
-        notify(("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to))
+        return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
       elseif code == 0 then
-        notify("Longhand update: nothing changed (its window says why; q closes it).")
-      else
-        notify("Longhand update failed: its window says why (q closes it).", vim.log.levels.WARN)
+        return "Longhand update: nothing changed (its window said why)."
       end
+      return "Longhand update failed: its window said why.", vim.log.levels.WARN
     end
     if HEADLESS then
       local r = Proc.run(args, { text = true })
       io.stdout:write(r.stdout or "", r.stderr or "")
-      return done(r.code)
+      return notify(done(r.code))
     end
     Provision.float_term(args, "Longhand update", done)
   end, { nargs = "?", usage = "[vX.Y.Z]", desc = "Move to a published release of Longhand (newest, or vX.Y.Z) as a candidate" })
@@ -6927,9 +7037,11 @@ package.preload["longhand.commands"] = function()
     end
     local state = LC.generation_state()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
-    local ok, name, lk = pcall(LC.pin)
+    local ok, name, _, tidied = pcall(LC.pin)
     if not ok then return notify("Pin failed: " .. tostring(name), vim.log.levels.ERROR) end
-    notify(("Pinned generation %s: Neovim %s, %d plugins."):format(name, lk.neovim, vim.tbl_count(lk.plugins)))
+    -- One line in 80 columns: the name carries the Neovim version, and
+    -- :Longhand doctor the plugin count.
+    notify(("Pinned %s.%s"):format(name, tidied and " " .. tidied or ""))
   end, { desc = "Record the live state as a new generation" })
 
   -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
@@ -7081,7 +7193,7 @@ package.preload["longhand.commands"] = function()
       local origin = vim.api.nvim_get_current_win()   -- init.lua opens here, not in the float
       local function done(code)
         if code ~= 0 then
-          return notify("Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN)
+          return "Installing " .. name .. " failed; restart Neovim and lazy.nvim retries.", vim.log.levels.WARN
         end
         if not HEADLESS and vim.api.nvim_win_is_valid(origin) then
           -- bang = true: reload from disk (the buffer, if open, has no unsaved
@@ -7091,9 +7203,9 @@ package.preload["longhand.commands"] = function()
             pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
           end)
         end
-        notify(("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name))
+        return ("%s installed. Restart Neovim to load it; :Longhand pin locks it, :Longhand rollback removes it."):format(name)
       end
-      if HEADLESS then return done(Proc.run(cmd).code) end
+      if HEADLESS then return notify(done(Proc.run(cmd).code)) end
       Provision.float_term(cmd, "Longhand add → " .. name, done)
     end)
   end
@@ -7167,7 +7279,11 @@ package.preload["longhand.commands"] = function()
     add(("  state      %s"):format(({ pinned = "pinned ✓", modified = "unpinned changes", candidate = "candidate" })[state]))
     for _, w in ipairs(why) do add("             · " .. w) end
     if state ~= "pinned" then add("             :Longhand diff lists the changes") end
-    add(("  in effect  %s   (%d stored; :Longhand switch lists them)"):format(LC.gen_current() or "none", #LC.gen_list()))
+    add(("  in effect  %s  (:Longhand switch)"):format(LC.gen_current() or "none"))
+    local gens, bytes, set_aside = LC.gen_list(), 0, #LC.set_aside()
+    for _, name in ipairs(gens) do bytes = bytes + ((uv.fs_stat(LC.gen_path(name)) or {}).size or 0) end
+    add(("  stored     %d generations, %.1f MB%s · keep %s"):format(#gens, bytes / 1048576,
+      set_aside > 0 and (" · %d set aside"):format(set_aside) or "", LC.KEEP or "all"))
     add(("  LOCK       Neovim %s · %d plugins · pinned %s"):format(
       LOCK.neovim, vim.tbl_count(LOCK.plugins), LOCK.pinned ~= "" and LOCK.pinned or "never"))
     local hist = Platform.read_records("history.tsv")

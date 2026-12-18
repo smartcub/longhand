@@ -121,8 +121,9 @@ version and plugin commits. Each approved state is stored as one.
 | `:Longhand switch <generation>` | Go to any stored generation (Tab lists them) |
 | `:Longhand export [dir]` | Write the generation in effect, with the install scripts; on the other machine run its `install.sh` (`install.ps1`) |
 
-Update, restart and try it, then pin or roll back. Language tools are not part
-of a generation: they stay at their latest version (`:Mason` to change one).
+Update, restart and try it, then pin or roll back. The newest 10 generations
+are kept (`keep_generations`); older ones go after the next pin or switch.
+Language tools are not part of a generation: they stay at their latest version (`:Mason` to change one).
 `:Longhand` alone lists every subcommand; Tab completes them.
 
 Details: [Generations](docs/reference.md#generations) (the update window, the
@@ -263,6 +264,7 @@ change until `:Longhand pin`.
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
+| `keep_generations` | `10` | Generations kept, and set-aside `init.lua` files; `false`: all ([Generations](docs/reference.md#generations)) |
 | `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
 | `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
 | `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |

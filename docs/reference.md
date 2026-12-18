@@ -372,8 +372,17 @@ about 40) with the reason, instead of waiting forever.
 `a` ticks all, `n` none, `Enter` updates the ticked items, `q` cancels. Nothing
 is ticked at first; ticking a plugin also ticks the plugins it depends on.
 
+**How many are kept.** The newest 10 generations stay (`keep_generations` in
+[Settings](#settings); `false` keeps all), and so do the newest 10 `init.lua`
+files set aside in `longhand/rejected/`. Older ones are removed at the end of a
+pin, a switch or a rollback, an install or an import, with one line saying how
+many. The generation in effect and the one before it are never removed.
+Files that differ only in the time they were pinned are the same state, so one
+of them is kept: pinning a setting back and forth does not use up the ten, and
+an `init.lua` a generation already holds is not set aside.
+
 `:Longhand doctor` shows the release, the state and why, the generation in effect,
-recent history, and the version of each installed language tool.
+how many generations are stored, recent history, and the version of each installed language tool.
 
 - **Only pinned generations are exported.** `:Longhand export` skips a candidate or
   unpinned edits and says so; `:Longhand pin` first to include them.
@@ -1261,6 +1270,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `format_on_save` | `true` | Initial state; toggle at runtime with `<leader>tf`. Applies only where the project has adopted the formatter ([Formatting on save](#formatting-on-save)) |
 | `snippet_tab` | `true` | In a snippet, `<Tab>` / `<S-Tab>` move between fields even while the completion menu is open, and the snippet ends once the cursor leaves it or you return to Normal mode. `false`: they pick from the menu first, and a snippet stays active after you leave it |
 | `swapfile` | `true` | Keep swap files: unsaved changes survive a crash, and a warning when a file is open in two Nvims ([E325](#e325-attention-when-opening-a-file)). `false`: no swap files at all |
+| `keep_generations` | `10` | How many generations to keep, and set-aside `init.lua` files; older ones are removed after a pin or switch ([Generations](#generations)). `false`: keep all |
 | `show_trailing` | `true` | Show trailing whitespace as `·` ([Tidying](#tidying)) |
 | `unix_eol` | `true` | Saving turns Windows line endings into Unix ones, except where CRLF is wanted ([Line endings](#line-endings)). `false`: line endings stay as they are |
 | `project_hint` | `true` | One line when a language server cannot find a header, module or package ([why](#when-the-language-server-cannot-find-your-code)) |
