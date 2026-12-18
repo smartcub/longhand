@@ -1598,12 +1598,12 @@ do
   end
 
   -- Set an unpinned init.lua aside before replacing it.
-  local function keep_rejected(text)
+  local function keep_rejected(text, quiet)
     -- A state a generation holds is not set aside: :Longhand switch brings it back.
     if not text or gen_find(norm(text), KEEP) then return end
     local p = joinpath(DIR.rejected, "init.lua." .. os.date("%Y%m%d-%H%M%S"))
     write_atomic(p, text)
-    LC.warn("Your unpinned init.lua was set aside as " .. p)
+    if not quiet then LC.warn("Your unpinned init.lua was set aside as " .. p) end
     return p
   end
 
@@ -1616,7 +1616,7 @@ do
     -- A release being tried wrote init.lua itself (LC.release_update); what
     -- the user had before it is the generation it started from.
     local cand = LC.candidate()
-    local aside = not (cand and cand.scope == "release") and keep_rejected(read_file(FILE.init)) or nil
+    local aside = not (cand and cand.scope == "release") and keep_rejected(read_file(FILE.init), true) or nil
     LC.fetch_neovim(lk.neovim)
     LC.use_neovim(lk.neovim)
     write_atomic(FILE.init, text)
@@ -1626,7 +1626,7 @@ do
     -- The Neovim running this code keeps its build until the next pin or
     -- switch: deleting a live runtime pulls the floor from under it.
     LC.prune_builds({ [lk.neovim] = true, [LC.running_tag()] = true })
-    return lk, aside   -- aside: where the unpinned init.lua went, if it went anywhere
+    return lk, aside   -- where the unpinned init.lua went, if anywhere: the caller says so
   end
 
   -- Run :Longhand sync with the live Neovim on this terminal (installer, import).
@@ -2384,7 +2384,8 @@ do
         -- switch() brings back that generation's Neovim (downloading it if it
         -- was pruned), init.lua and plugin lock; restore() then undoes the
         -- rest to the byte (records, the new generation file, …).
-        LC.switch(before)
+        local _, aside = LC.switch(before)
+        if aside then LC.warn("Your unpinned init.lua was set aside as " .. aside) end
         restore()
         if before_tag ~= lk.neovim then   -- parsers may have been rebuilt for the other Neovim
           LC.mark_pending("parsers")
@@ -2398,7 +2399,8 @@ do
         end
       end
       local name = LC.gen_add(text)
-      LC.switch(name)
+      local _, aside = LC.switch(name)
+      if aside then LC.warn("Your unpinned init.lua was set aside as " .. aside) end
       keep_scripts(src)
       for _, r in ipairs(pending) do Platform.record(unpack(r)) end
       LC.history("import", name)
