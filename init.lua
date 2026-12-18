@@ -1604,6 +1604,7 @@ do
     local p = joinpath(DIR.rejected, "init.lua." .. os.date("%Y%m%d-%H%M%S"))
     write_atomic(p, text)
     LC.warn("Your unpinned init.lua was set aside as " .. p)
+    return p
   end
 
   -- Make a stored generation the live one: its Neovim, its init.lua, its
@@ -1615,7 +1616,7 @@ do
     -- A release being tried wrote init.lua itself (LC.release_update); what
     -- the user had before it is the generation it started from.
     local cand = LC.candidate()
-    if not (cand and cand.scope == "release") then keep_rejected(read_file(FILE.init)) end
+    local aside = not (cand and cand.scope == "release") and keep_rejected(read_file(FILE.init)) or nil
     LC.fetch_neovim(lk.neovim)
     LC.use_neovim(lk.neovim)
     write_atomic(FILE.init, text)
@@ -1625,7 +1626,7 @@ do
     -- The Neovim running this code keeps its build until the next pin or
     -- switch: deleting a live runtime pulls the floor from under it.
     LC.prune_builds({ [lk.neovim] = true, [LC.running_tag()] = true })
-    return lk
+    return lk, aside   -- aside: where the unpinned init.lua went, if it went anywhere
   end
 
   -- Run :Longhand sync with the live Neovim on this terminal (installer, import).
@@ -6798,7 +6799,7 @@ package.preload["longhand.commands"] = function()
 
   -- Switch the live generation, then sync it in a window you can watch.
   local function go_to_generation(name, action)
-    local ok, err = pcall(LC.switch, name)
+    local ok, err, aside = pcall(LC.switch, name)
     if not ok then return notify(action .. " failed: " .. tostring(err), vim.log.levels.ERROR) end
     LC.history(action, name)
     local tidied = LC.tidy()
@@ -6806,9 +6807,11 @@ package.preload["longhand.commands"] = function()
     -- "+cmd" runs an Ex command after start-up; "+qa" quits when it is done.
     local sync = { LC.current_exe(), "--headless", "+Longhand sync", "+qa" }
     local function done(code)
-      return ("Now on generation %s%s. Restart Neovim to use it.%s"):format(name,
+      -- The set-aside line was shown before the window covered it: say it again.
+      return ("Now on generation %s%s. Restart Neovim to use it.%s%s"):format(name,
         code == 0 and "" or " (sync reported problems; see :Longhand doctor after the restart)",
-        tidied and " " .. tidied or "")
+        tidied and " " .. tidied or "",
+        aside and "\nYour unpinned init.lua was set aside as " .. vim.fn.fnamemodify(aside, ":~") or "")
     end
     if HEADLESS then return notify(done(Proc.run(sync).code)) end
     Provision.float_term(sync, action .. " → " .. name, done)
@@ -7032,10 +7035,11 @@ package.preload["longhand.commands"] = function()
     end
     local state = LC.generation_state()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
-    local ok, name, lk, tidied = pcall(LC.pin)
+    local ok, name, _, tidied = pcall(LC.pin)
     if not ok then return notify("Pin failed: " .. tostring(name), vim.log.levels.ERROR) end
-    notify(("Pinned generation %s: Neovim %s, %d plugins.%s"):format(name, lk.neovim, vim.tbl_count(lk.plugins),
-      tidied and " " .. tidied or ""))
+    -- One line in 80 columns: the name carries the Neovim version, and
+    -- :Longhand doctor the plugin count.
+    notify(("Pinned %s.%s"):format(name, tidied and " " .. tidied or ""))
   end, { desc = "Record the live state as a new generation" })
 
   -- :Longhand rollback — drop the candidate (or unpinned changes): back to the
