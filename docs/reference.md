@@ -377,9 +377,9 @@ is ticked at first; ticking a plugin also ticks the plugins it depends on.
 files set aside in `longhand/rejected/`. Older ones are removed at the end of a
 pin, a switch or a rollback, an install or an import, with one line saying how
 many. The generation in effect and the one before it are never removed.
-Generations that differ only in the time they were pinned are the same state,
-so one of them is kept: pinning a setting back and forth does not use up the
-ten.
+Files that differ only in the time they were pinned are the same state, so one
+of them is kept: pinning a setting back and forth does not use up the ten, and
+an `init.lua` a generation already holds is not set aside.
 
 `:Longhand doctor` shows the release, the state and why, the generation in effect,
 how many generations are stored, recent history, and the version of each installed language tool.

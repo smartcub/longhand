@@ -750,7 +750,10 @@ package.preload["longhand.fs"] = function()
   local function lexists(p) return uv.fs_lstat(p) ~= nil end
   local function is_dir(p) local st = uv.fs_stat(p); return st ~= nil and st.type == "directory" end
   local function is_link(p) local st = uv.fs_lstat(p); return st ~= nil and st.type == "link" end
-  local function norm(s) return (tostring(s or ""):gsub("\r\n", "\n")) end
+  local function norm(s)
+    s = tostring(s or "")
+    return s:find("\r", 1, true) and (s:gsub("\r\n", "\n")) or s   -- scanning is cheap, rewriting is not
+  end
   local function read_file(p)
     local f = io.open(p, "rb")
     if not f then return nil end
@@ -1194,9 +1197,19 @@ do
     local all = LC.gen_list()
     return all[#all]
   end
-  local function gen_find(text)
+  -- A text without the time it was pinned: two pins of the same state differ
+  -- only there.
+  local function state_of(text)
+    text = norm(text)
+    local a, b = text:find('\n  pinned = "[^"\n]*",\n')
+    return a and text:sub(1, a) .. text:sub(b + 1) or text
+  end
+  -- The generation with this text; `loose`: or this state.
+  local function gen_find(text, loose)
+    local want = loose and state_of(text) or text
     for _, name in ipairs(LC.gen_list()) do
-      if LC.gen_text(name) == text then return name end
+      local t = LC.gen_text(name)
+      if t and (loose and state_of(t) or t) == want then return name end
     end
   end
   -- Store a text as a generation (or find the identical one) and make it current.
@@ -1213,9 +1226,9 @@ do
   end
 
   -- Keep generations/ and rejected/ to SETTINGS.keep_generations files each.
-  -- Never removed: the generation in effect, the one before it and the one a
-  -- candidate started from. Generations that differ only in when they were
-  -- pinned are one state: one of those three is kept, else the newest. Called
+  -- Never removed: the generation in effect and the one before it. Files that
+  -- differ only in when they were pinned are one state: one of those two is
+  -- kept, else the newest. Called
   -- last, after everything else is written, so an interruption can only leave
   -- files over. Returns a line for the user when something was removed.
   local KEEP = SETTINGS.keep_generations
@@ -1245,30 +1258,36 @@ do
         if st and st.mtime.sec < os.time() - 60 then os.remove(p) end
       end
     end
-    local gens, keep, cand = LC.gen_list(), {}, LC.candidate()
+    local gens, protect = LC.gen_list(), {}
     local cur = LC.gen_current()
     for i, name in ipairs(gens) do
-      if name == cur then keep[name], keep[gens[i - 1] or name] = true, true end
+      if name == cur then protect[name], protect[gens[i - 1] or name] = true, true end
     end
-    if cand and cand.base then keep[cand.base] = true end
-    -- Newest first; a state already kept makes its older (or newer) copies go.
-    local state, seen, left = {}, {}, KEEP
-    for _, name in ipairs(gens) do
-      state[name] = (LC.gen_text(name) or name):gsub('\n  pinned = "[^"\n]*",\n', "\n", 1)
-      if keep[name] then seen[state[name]] = true end
-    end
-    for i = #gens, 1, -1 do
-      local name = gens[i]
-      if keep[name] then
-        left = left - 1
-      elseif seen[state[name]] or left <= 0 then
-        remove(1, gen_path(name))
-      else
-        seen[state[name]], left = true, left - 1
+    -- Each file is read once and its state becomes a table key: equal states meet there, nothing is
+    -- compared pair by pair. Newest first: a state already kept makes its
+    -- copies go, then KEEP states stay. Set-aside files come second, so one
+    -- equal to a kept generation goes too: :Longhand switch brings it back.
+    local seen = {}
+    local function prune(dir, names, keep, i)
+      local state, left = {}, KEEP
+      for _, name in ipairs(names) do
+        local text = read_file(joinpath(dir, name))
+        state[name] = text and state_of(text) or name
+        if keep[name] then seen[state[name]] = true end
+      end
+      for k = #names, 1, -1 do
+        local name = names[k]
+        if keep[name] then
+          left = left - 1
+        elseif seen[state[name]] or left <= 0 then
+          remove(i, joinpath(dir, name))
+        else
+          seen[state[name]], left = true, left - 1
+        end
       end
     end
-    local set_aside = LC.set_aside()
-    for i = 1, #set_aside - KEEP do remove(2, joinpath(DIR.rejected, set_aside[i])) end
+    prune(DIR.gens, gens, protect, 1)
+    prune(DIR.rejected, LC.set_aside(), {}, 2)
     local what = {}
     for i, unit in ipairs({ { "old generation", "old generations" }, { "set-aside file", "set-aside files" } }) do
       if removed[i] > 0 then what[#what + 1] = ("%d %s"):format(removed[i], unit[removed[i] == 1 and 1 or 2]) end
@@ -1580,7 +1599,8 @@ do
 
   -- Set an unpinned init.lua aside before replacing it.
   local function keep_rejected(text)
-    if not text or gen_find(norm(text)) then return end
+    -- A state a generation holds is not set aside: :Longhand switch brings it back.
+    if not text or gen_find(norm(text), KEEP) then return end
     local p = joinpath(DIR.rejected, "init.lua." .. os.date("%Y%m%d-%H%M%S"))
     write_atomic(p, text)
     LC.warn("Your unpinned init.lua was set aside as " .. p)
