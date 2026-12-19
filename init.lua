@@ -228,7 +228,7 @@ local SETTINGS = {
   yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
   todo            = true,    -- TODO, FIXME, NOTE… stand out in comments; <leader>st lists them
   debug           = true,    -- DAP support; adapters still download on first <F5>
-  build           = true,    -- <F7> builds; <C-F5> builds CMake and Make projects first; :Longhand clean, rebuild, target
+  build           = true,    -- <F7> builds; <C-F5> builds CMake and Make projects first; :Project clean, rebuild, target
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
   ui2             = false,   -- Neovim's experimental message UI (no more "Press ENTER")
@@ -271,7 +271,7 @@ local SETTINGS = {
 --   when    the setting that must be on for the key to exist
 --   readme  listed in README's summary as well
 --   doc     the manual's description, when it says more than the short one
---   cmd     the :Longhand command that does the same, for an action with no key
+--   cmd     the command that does the same, for an action with no key
 -- @@KEYS BEGIN
 local KEYS = {
   families = {
@@ -488,10 +488,10 @@ local KEYS = {
       doc = "Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file; CMake and Make build first" },
     { "run.build", "n", "<F7>", "Build (project, else this file)", family = "run", readme = true, when = "build",
       doc = "Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file" },
-    { "run.clean", "n", {}, "Clean the build", family = "run", when = "build", cmd = "Longhand clean",
+    { "run.clean", "n", {}, "Clean the build", family = "run", when = "build", cmd = "Project clean",
       doc = "Clean the build with the build system's own command (make clean, cargo clean …)" },
-    { "run.rebuild", "n", {}, "Rebuild (clean, then build)", family = "run", when = "build", cmd = "Longhand rebuild" },
-    { "run.target", "n", {}, "Pick the program to run", family = "run", when = "build", cmd = "Longhand target",
+    { "run.rebuild", "n", {}, "Rebuild (clean, then build)", family = "run", when = "build", cmd = "Project rebuild" },
+    { "run.target", "n", {}, "Pick the program to run", family = "run", when = "build", cmd = "Project target",
       doc = "Pick again the program Run starts in a CMake or Make project (kept for this session)" },
     { "debug.continue", "n", "<F5>", "Debug: continue / start", family = "run", readme = true, scope = "plugin",
       when = "debug", doc = "Debug: start or continue (fetches the adapter on first use)" },
@@ -5139,7 +5139,7 @@ package.preload["longhand.run"] = function()
     build(function() pick(root, m, function(rel) run_program(root, rel) end) end)
   end
 
-  -- :Longhand clean / rebuild: what the build system calls them.
+  -- :Project clean / rebuild: what the build system calls them.
   local function clean()
     local root, m = project()
     if not root then return notify("Nothing to clean: no build file (CMakeLists.txt, Makefile, Cargo.toml …) here.") end
@@ -5152,7 +5152,7 @@ package.preload["longhand.run"] = function()
     if not (m.rebuild or m.clean) then return notify(m[1] .. " has no standard clean command: run yours in a terminal.") end
     build(nil, function(p) return p.rebuild or p.clean .. " && " .. p.build end)
   end
-  -- :Longhand target: choose again which program <C-F5> runs.
+  -- :Project target: choose again which program <C-F5> runs.
   local function target()
     local root, m = project()
     if not (root and m.out and not m.run) then
@@ -6882,10 +6882,11 @@ package.preload["longhand.commands"] = function()
   --   complete  a function returning the words <Tab> may offer, or a
   --             completion type for getcompletion() such as "dir"
   --   usage     the arguments, shown when they are wrong; desc  one line
-  local SUB = {}
-  local function sub(name, fn, opts)
+  -- into: the table of another command (PROJECT, for :Project) instead of SUB.
+  local SUB, PROJECT = {}, {}
+  local function sub(name, fn, opts, into)
     opts = opts or {}
-    SUB[name] = { fn = fn, nargs = opts.nargs or 0, complete = opts.complete, usage = opts.usage or "",
+    (into or SUB)[name] = { fn = fn, nargs = opts.nargs or 0, complete = opts.complete, usage = opts.usage or "",
       desc = opts.desc or "" }
   end
 
@@ -6896,13 +6897,13 @@ package.preload["longhand.commands"] = function()
     complete = function() return vim.list_extend({ "all" }, vim.tbl_keys(Languages.LANGS)) end,
   })
 
-  -- :Longhand build / clean / rebuild / target — what <F7> and its kin do (section 11).
-  if SETTINGS.build then
-    sub("build", function() Run.build() end, { desc = "Build the project, else compile this file" })
-    sub("clean", Run.clean, { desc = "Clean the build" })
-    sub("rebuild", Run.rebuild, { desc = "Clean, then build" })
-    sub("target", Run.target, { desc = "Pick the program Run starts" })
-  end
+  -- :Project build / clean / rebuild / target — what <F7> and its kin do
+  -- (section 11). They work on your project, not on Longhand, so they are a
+  -- command of their own.
+  sub("build", function() Run.build() end, { desc = "Build the project, else compile this file" }, PROJECT)
+  sub("clean", Run.clean, { desc = "Clean the build" }, PROJECT)
+  sub("rebuild", Run.rebuild, { desc = "Clean, then build" }, PROJECT)
+  sub("target", Run.target, { desc = "Pick the program Run starts" }, PROJECT)
 
   -- :Longhand prewarm [dir] — scan a project and provision every language it contains.
   sub("prewarm", function(cmd)
@@ -7763,51 +7764,54 @@ package.preload["longhand.commands"] = function()
     vim.cmd("qall!")   -- nothing unsaved is left (checked above); ! also ends terminal jobs
   end, { desc = "Remove Longhand and restore the previous Neovim configuration" })
 
-  -- :Longhand itself. Without a subcommand (or with an unknown one) it lists
-  -- them. The argument count is checked here, as Neovim would for a command of
-  -- its own, so that a subcommand never sees a wrong one.
-  local function sub_list()
-    local names = vim.tbl_keys(SUB)
-    table.sort(names)
-    local lines = { "Usage: :Longhand <subcommand> [arguments]   (<Tab> completes both)" }
-    for _, n in ipairs(names) do
-      local usage = SUB[n].usage   -- padded by display width: "…" is one column, three bytes
-      lines[#lines + 1] = ("  %-14s %s%s %s"):format(n, usage,
-        (" "):rep(math.max(0, 24 - vim.fn.strdisplaywidth(usage))), SUB[n].desc)
-    end
-    return table.concat(lines, "\n")
-  end
-
-  vim.api.nvim_create_user_command("Longhand", function(cmd)
-    local name, rest = cmd.args:match("^%s*(%S+)%s*(.-)%s*$")
-    local s = name and SUB[name]
-    if not s then
-      return notify((name and ("Unknown subcommand: " .. name .. "\n") or "") .. sub_list(),
-        name and vim.log.levels.WARN or nil)
-    end
-    local fargs = vim.list_slice(cmd.fargs, 2)
-    local n, given = s.nargs, #fargs
-    if not ((n == 0 and given == 0) or (n == 1 and given == 1) or (n == "?" and given <= 1) or n == "*") then
-      return notify(("Usage: :Longhand %s %s"):format(name, s.usage), vim.log.levels.WARN)
-    end
-    s.fn({ args = rest, fargs = fargs })
-  end, {
-    nargs = "*", desc = "Manage Longhand: update, pin, rollback, doctor, … (<Tab> lists them)",
-    -- complete(arglead, cmdline, pos): the subcommand names first, then what
-    -- that subcommand completes for its own arguments.
-    complete = function(arglead, cmdline, pos)
-      local words = vim.split(cmdline:sub(1, pos), "%s+", { trimempty = false })
-      if #words <= 2 then   -- still typing the subcommand
-        local names = vim.tbl_filter(function(n) return vim.startswith(n, arglead) end, vim.tbl_keys(SUB))
-        table.sort(names)
-        return names
+  -- :Longhand and :Project. Without a subcommand (or with an unknown one) they
+  -- list theirs. The argument count is checked here, as Neovim would for a
+  -- command of its own, so that a subcommand never sees a wrong one.
+  local function command(cname, subs, desc)
+    local function sub_list()
+      local names = vim.tbl_keys(subs)
+      table.sort(names)
+      local lines = { ("Usage: :%s <subcommand> [arguments]   (<Tab> completes both)"):format(cname) }
+      for _, n in ipairs(names) do
+        local usage = subs[n].usage   -- padded by display width: "…" is one column, three bytes
+        lines[#lines + 1] = ("  %-14s %s%s %s"):format(n, usage,
+          (" "):rep(math.max(0, 24 - vim.fn.strdisplaywidth(usage))), subs[n].desc)
       end
-      local s = SUB[words[2]]
-      if not (s and s.complete) then return {} end
-      local items = type(s.complete) == "function" and s.complete(arglead, cmdline, pos)
-        or vim.fn.getcompletion(arglead, s.complete)
-      return vim.tbl_filter(function(i) return vim.startswith(i, arglead) end, items)
-    end,
-  })
+      return table.concat(lines, "\n")
+    end
+    vim.api.nvim_create_user_command(cname, function(cmd)
+      local name, rest = cmd.args:match("^%s*(%S+)%s*(.-)%s*$")
+      local s = name and subs[name]
+      if not s then
+        return notify((name and ("Unknown subcommand: " .. name .. "\n") or "") .. sub_list(),
+          name and vim.log.levels.WARN or nil)
+      end
+      local fargs = vim.list_slice(cmd.fargs, 2)
+      local n, given = s.nargs, #fargs
+      if not ((n == 0 and given == 0) or (n == 1 and given == 1) or (n == "?" and given <= 1) or n == "*") then
+        return notify(("Usage: :%s %s %s"):format(cname, name, s.usage), vim.log.levels.WARN)
+      end
+      s.fn({ args = rest, fargs = fargs })
+    end, {
+      nargs = "*", desc = desc,
+      -- complete(arglead, cmdline, pos): the subcommand names first, then what
+      -- that subcommand completes for its own arguments.
+      complete = function(arglead, cmdline, pos)
+        local words = vim.split(cmdline:sub(1, pos), "%s+", { trimempty = false })
+        if #words <= 2 then   -- still typing the subcommand
+          local names = vim.tbl_filter(function(n) return vim.startswith(n, arglead) end, vim.tbl_keys(subs))
+          table.sort(names)
+          return names
+        end
+        local s = subs[words[2]]
+        if not (s and s.complete) then return {} end
+        local items = type(s.complete) == "function" and s.complete(arglead, cmdline, pos)
+          or vim.fn.getcompletion(arglead, s.complete)
+        return vim.tbl_filter(function(i) return vim.startswith(i, arglead) end, items)
+      end,
+    })
+  end
+  command("Longhand", SUB, "Manage Longhand: update, pin, rollback, doctor, … (<Tab> lists them)")
+  if SETTINGS.build then command("Project", PROJECT, "Your project: build, clean, rebuild, target (<Tab> lists them)") end
 end
 require("longhand.commands")
