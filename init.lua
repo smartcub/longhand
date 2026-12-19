@@ -4675,6 +4675,9 @@ package.preload["longhand.lsp"] = function()
   vim.lsp.config("clangd", {
     cmd = { "clangd", "--background-index", "--clang-tidy",
       "--completion-style=detailed", "--header-insertion=iwyu" },
+    -- nvim-lspconfig's list without c.doxygen and cpp.doxygen: Neovim never sets
+    -- those filetypes, and :checkhealth vim.lsp warns about them.
+    filetypes = { "c", "cpp", "objc", "objcpp", "cuda" },
     -- clangd stores the index of system headers under $XDG_CACHE_HOME.
     cmd_env = { XDG_CACHE_HOME = DIR.xdg },
     before_init = function(_, config) clangd_link_cache(config.root_dir) end,
@@ -5515,14 +5518,10 @@ package.preload["longhand.snippets"] = function()
 
   -- SETTINGS.snippets on top of the built-in ones: a key may name several
   -- filetypes ("c,cpp"); a key naming one filetype wins over one naming several,
-  -- and yours win over Longhand's. A snippet that is not text is reported and
-  -- left out; the rest still load.
-  local function add_snippets(ls)
-    ls.env_namespace("LH", { vars = { AUTHOR = function()
-      local name = vim.trim(vim.fn.system({ "git", "config", "user.name" }))
-      return vim.v.shell_error == 0 and name ~= "" and name or (vim.env.USER or vim.env.USERNAME or "")
-    end } })
-    local by_ft = vim.deepcopy(BUILTIN_SNIPPETS)
+  -- and yours win over Longhand's. A snippet that is not text is reported (at
+  -- startup) and left out; the rest still load.
+  local by_ft = vim.deepcopy(BUILTIN_SNIPPETS)
+  do
     local function fts(key) return select(2, key:gsub(",", "")) + 1 end
     local keys = vim.tbl_keys(SETTINGS.snippets)
     table.sort(keys, function(a, b) return fts(a) > fts(b) end)   -- "c,cpp" first, then "c" over it
@@ -5533,34 +5532,86 @@ package.preload["longhand.snippets"] = function()
       end
     end
     for ft, snippets in pairs(by_ft) do
-      local list = {}
       for trig, body in pairs(snippets) do
         -- A list of lines, or one string.
         local text = type(body) == "string" and body
           or type(body) == "table" and vim.iter(body):all(function(l) return type(l) == "string" end)
           and table.concat(body, "\n")
-        local ok, snip = false, nil
-        if text then ok, snip = pcall(ls.parser.parse_snippet, trig, text) end
+        snippets[trig] = text or nil
+        if not text then
+          Platform.settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
+        end
+      end
+    end
+  end
+
+  local function add_snippets(ls)
+    ls.env_namespace("LH", { vars = { AUTHOR = function()
+      local name = vim.trim(vim.fn.system({ "git", "config", "user.name" }))
+      return vim.v.shell_error == 0 and name ~= "" and name or (vim.env.USER or vim.env.USERNAME or "")
+    end } })
+    for ft, snippets in pairs(by_ft) do
+      local list = {}
+      for trig, text in pairs(snippets) do
+        local ok, snip = pcall(ls.parser.parse_snippet, trig, text)
         if ok then
           list[#list + 1] = snip
           if trig == "filehdr" then file_headers[ft] = { snip = snip, last = text:match("[^\n]*$") } end
         else
-          Platform.settings_problem(("SETTINGS.snippets: %s snippet %q is not a list of lines or a string; left out."):format(ft, trig))
+          Platform.settings_problem(("SETTINGS.snippets: %s snippet %q could not be read; left out."):format(ft, trig))
         end
       end
       ls.add_snippets(ft, list)
     end
   end
 
+  -- LuaSnip is set up the first time a snippet can be needed (Insert mode,
+  -- <leader>nf), not at startup: with the VS Code snippets it costs about 10 ms.
+  local ls
+  local function ready()
+    if ls then return ls end
+    ls = require("luasnip")
+    if SETTINGS.snippet_tab then
+      -- <Tab> jumps while a snippet is active (see the blink.cmp keys), so a
+      -- snippet must end once the cursor leaves it: otherwise <Tab> elsewhere
+      -- would pull the cursor back into its fields. Deleted snippets are dropped too.
+      ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
+      -- Leaving Insert (or Select) mode for Normal mode ends it as well, even
+      -- with the cursor still inside it. LuaSnip passes through Normal mode
+      -- for a moment when it selects a field, within the same keys; so the
+      -- check waits until those keys are done and ends the snippet only if
+      -- Normal mode is where they left the editor.
+      vim.api.nvim_create_autocmd("ModeChanged", {
+        pattern = "[is]:n",
+        callback = function()
+          vim.schedule(function()
+            if vim.api.nvim_get_mode().mode == "n" and (ls.jumpable(1) or ls.jumpable(-1)) then
+              ls.unlink_current()
+            end
+          end)
+        end,
+      })
+    end
+    require("luasnip.loaders.from_vscode").lazy_load()
+    -- LuaSnip loads lazily loaded snippets when a buffer is shown or gets a
+    -- filetype; buffers that did so before it was loaded are caught up here.
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_loaded(buf) then require("luasnip.loaders").load_lazy_loaded(buf) end
+    end
+    add_snippets(ls)
+    return ls
+  end
+
   -- <leader>nf: the file header at the top of the file, filehdr where the
   -- filetype has one (C, C++, assembly), else neogen's.
   local function file_header()
+    ready()
     local h = file_headers[vim.bo.filetype]
     if not h then return require("neogen").generate({ type = "file" }) end
     -- A header that ends on its own $0 line (Longhand's does) leaves the file's
     -- first line there; any other gets an empty line of its own to expand into.
     if not h.last:match("^%$%{?0%}?$") then vim.api.nvim_buf_set_lines(0, 0, 0, false, { "" }) end
-    require("luasnip").snip_expand(h.snip, { pos = { 0, 0 } })
+    ls.snip_expand(h.snip, { pos = { 0, 0 } })
   end
 
   -- <leader>p: what you yanked and deleted, newest first, in the finder; Enter
@@ -5627,7 +5678,7 @@ package.preload["longhand.snippets"] = function()
     end
     return languages
   end
-  return { add_snippets = add_snippets, file_header = file_header, yank_history = yank_history, neogen_languages = neogen_languages }
+  return { ready = ready, file_header = file_header, yank_history = yank_history, neogen_languages = neogen_languages }
 end
 local Snippets = require("longhand.snippets")
 
@@ -5932,35 +5983,15 @@ package.preload["longhand.plugins"] = function()
       },
     },
     { "nvim-treesitter/nvim-treesitter", branch = "main", lazy = false, build = ":TSUpdate" },
+    -- Loaded by the first require("luasnip") (Snippets.ready, or blink.cmp's
+    -- snippet source), not at startup: its plugin file loads every snippet
+    -- loader at the first buffer.
+    { "L3MON4D3/LuaSnip", version = "v2.*", lazy = true },
     {
       "saghen/blink.cmp", version = "1.*", lazy = false,   -- loaded early: it registers LSP capabilities
-      dependencies = { "rafamadriz/friendly-snippets", { "L3MON4D3/LuaSnip", version = "v2.*" } },
+      dependencies = { "rafamadriz/friendly-snippets" },
       config = function()
-        local ls = require("luasnip")
-        if SETTINGS.snippet_tab then
-          -- <Tab> jumps while a snippet is active (below), so a snippet must
-          -- end once the cursor leaves it: otherwise <Tab> elsewhere would pull
-          -- the cursor back into its fields. Deleted snippets are dropped too.
-          ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
-          -- Leaving Insert (or Select) mode for Normal mode ends it as well, even
-          -- with the cursor still inside it. LuaSnip passes through Normal mode
-          -- for a moment when it selects a field, within the same keys; so the
-          -- check waits until those keys are done and ends the snippet only if
-          -- Normal mode is where they left the editor.
-          vim.api.nvim_create_autocmd("ModeChanged", {
-            pattern = "[is]:n",
-            callback = function()
-              vim.schedule(function()
-                if vim.api.nvim_get_mode().mode == "n" and (ls.jumpable(1) or ls.jumpable(-1)) then
-                  ls.unlink_current()
-                end
-              end)
-            end,
-          })
-        end
-        require("luasnip.loaders.from_vscode").lazy_load()
-        Snippets.add_snippets(ls)
-
+        vim.api.nvim_create_autocmd("InsertEnter", { once = true, callback = Snippets.ready })
         require("blink.cmp").setup({
           snippets = { preset = "luasnip" },
           -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
