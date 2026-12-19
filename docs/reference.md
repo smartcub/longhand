@@ -1283,7 +1283,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
-| `ui2` | `false` | Neovim 0.12's experimental message UI (removes "Press ENTER" prompts) |
+| `ui2` | `false` | Neovim's experimental message UI (removes "Press ENTER" prompts) |
 | `agent` | `true` | The `<leader>a` keys for AI agents ([Working with AI agents](#working-with-ai-agents)) |
 | `agent_send` | `"location"` | What `<leader>as` sends: `"location"` (file and lines) or `"code"` (the lines too) |
 | `agent_cmd` | `""` | The command `<leader>aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |

@@ -75,7 +75,7 @@
 --                            a key mapping. mode: "n" Normal, "i" Insert,
 --                            "x" Visual, "t" Terminal (or a list of them).
 --                            rhs: keys, or a Lua function. opts.desc labels it
---                            (which-key shows it); opts.buffer limits it to one
+--                            (which-key shows it); opts.buf limits it to one
 --                            buffer; opts.expr: the function returns the keys.
 --    vim.api.nvim_create_user_command(name, fn, opts)
 --                            an Ex command such as :Longhand doctor. fn(cmd) gets the
@@ -120,36 +120,40 @@
 --  License: MIT (see LICENSE) · Copyright (c) 2026 Rocky
 -- ============================================================================
 
--- has("nvim-0.12") is 1 when this Neovim is 0.12 or newer. Older ones get a
--- bare editor (interactive) or exit code 1 (script mode: `nvim -l` sets
--- _G.arg[0] to the script; the editor has an empty _G.arg).
+-- Script mode (`nvim -l` sets _G.arg[0] to the script; the editor has an
+-- empty _G.arg) installs and updates, and runs in Neovim 0.12 or newer; the
+-- editor needs 0.13. has("nvim-0.13") is 1 when this Neovim is 0.13 or newer.
+-- Older ones get a bare editor (interactive) or exit code 1 (script mode).
 -- When Longhand's own Neovim is installed here, an older `nvim` came first
 -- on PATH: name both, and give the command that runs ours by its full path
 -- (in script mode the same command line, so `uninstall` always works).
 -- This part runs in old Neovims, so it uses only long-standing functions.
-if vim.fn.has("nvim-0.12") == 0 then
+do
   local script = type(_G.arg) == "table" and _G.arg[0] ~= nil
-  local win = vim.fn.has("win32") == 1
-  local ours = win and ((os.getenv("LOCALAPPDATA") or "") .. "\\longhand\\current\\bin\\nvim.exe")
-    or ((os.getenv("HOME") or "") .. "/.local/bin/nvim")
-  local found = ("found %s at %s"):format(tostring(vim.version()), vim.v.progpath)
-  local msg
-  if vim.fn.executable(ours) == 1 then
-    if script then
-      local cmd = { ours, "-l", _G.arg[0] }
-      for i = 1, #_G.arg do cmd[#cmd + 1] = _G.arg[i] end
-      msg = ("Longhand needs Neovim 0.12 or newer (%s).\nRun it with Longhand's own Neovim:  %s")
-        :format(found, table.concat(cmd, " "))
+  local needs = script and "0.12" or "0.13"
+  if vim.fn.has("nvim-" .. needs) == 0 then
+    local win = vim.fn.has("win32") == 1
+    local ours = win and ((os.getenv("LOCALAPPDATA") or "") .. "\\longhand\\current\\bin\\nvim.exe")
+      or ((os.getenv("HOME") or "") .. "/.local/bin/nvim")
+    local found = ("found %s at %s"):format(tostring(vim.version()), vim.v.progpath)
+    local msg
+    if vim.fn.executable(ours) == 1 then
+      if script then
+        local cmd = { ours, "-l", _G.arg[0] }
+        for i = 1, #_G.arg do cmd[#cmd + 1] = _G.arg[i] end
+        msg = ("Longhand needs Neovim %s or newer (%s).\nRun it with Longhand's own Neovim:  %s")
+          :format(needs, found, table.concat(cmd, " "))
+      else
+        msg = ("Longhand needs Neovim %s or newer (%s). Start %s instead, or put its directory first on PATH.")
+          :format(needs, found, ours)
+      end
     else
-      msg = ("Longhand needs Neovim 0.12 or newer (%s). Start %s instead, or put its directory first on PATH.")
-        :format(found, ours)
+      msg = ("Longhand needs Neovim %s or newer (%s). See README.md."):format(needs, found)
     end
-  else
-    msg = ("Longhand needs Neovim 0.12 or newer (%s). See README.md."):format(found)
+    if script then io.stderr:write(msg, "\n"); os.exit(1) end
+    vim.api.nvim_echo({ { msg .. " Loading a bare editor instead.", "ErrorMsg" } }, true, {})
+    return
   end
-  if script then io.stderr:write(msg, "\n"); os.exit(1) end
-  vim.api.nvim_echo({ { msg .. " Loading a bare editor instead.", "ErrorMsg" } }, true, {})
-  return
 end
 
 -- ============================================================================
@@ -164,34 +168,34 @@ end
 local LOCK = {
   release = "1.4.1",
   pinned = "2026-12-18",
-  neovim = "v0.12.6",
+  neovim = "v0.13.0",
   plugins = {
     ["LuaSnip"] = { branch = "master", commit = "642b0c595e11608b4c18219e93b88d7637af27bc" },
     ["NeoSolarized.nvim"] = { branch = "master", commit = "3c55ad358c062aa4879950c4f83b4deeac6b72df" },
     ["blink.cmp"] = { branch = "main", commit = "78336bc89ee5365633bcf754d93df01678b5c08f" },
-    ["conform.nvim"] = { branch = "master", commit = "016802de402556da54c36bd7359b441266b01cdd" },
-    ["diffview.nvim"] = { branch = "main", commit = "5e8ea53418336be4b9a10600318cae8749063fdb" },
-    ["friendly-snippets"] = { branch = "main", commit = "b2ea5c41a150ba72fb656eedb4ed0a86d138d945" },
-    ["fzf-lua"] = { branch = "main", commit = "11357ee24a9f092b1db503237eb57e2a11e48434" },
-    ["gitsigns.nvim"] = { branch = "main", commit = "4bcd99167c265f135886b282baad77afe06206b2" },
-    ["indent-blankline.nvim"] = { branch = "master", commit = "f1e186e44d3b7f9ae918008e2c28ce37c6023d2d" },
+    ["conform.nvim"] = { branch = "master", commit = "d016443b1275c990cb7b278777e1129ee403191f" },
+    ["diffview.nvim"] = { branch = "main", commit = "3d1254fcf0f7b340c1bb66ae4fdae3870952c960" },
+    ["friendly-snippets"] = { branch = "main", commit = "7a1c9f7897a4eb078b157a04c7af81e5869215b1" },
+    ["fzf-lua"] = { branch = "main", commit = "eabc3960f3b6748f4d799ab7d5774538b5150f4c" },
+    ["gitsigns.nvim"] = { branch = "main", commit = "af9d944f1975414b5642cc189fb80af65f04d547" },
+    ["indent-blankline.nvim"] = { branch = "master", commit = "241f445e6b6e71880a5c535d450e36d9e85c9f61" },
     ["lazy.nvim"] = { branch = "main", commit = "306a05526ada86a7b30af95c5cc81ffba93fef97" },
     ["lualine.nvim"] = { branch = "master", commit = "221ce6b2d999187044529f49da6554a92f740a96" },
     ["mason.nvim"] = { branch = "main", commit = "2a6940af80375532e5e9e7c1f2fc6319a1b7a69d" },
     ["neo-tree.nvim"] = { branch = "v3.x", commit = "1a14083046d96e88e361d1da00761c40d45012f3" },
     ["neogen"] = { branch = "main", commit = "23e7e9f883d01289ebd90e98025acc860ea26366" },
     ["nui.nvim"] = { branch = "main", commit = "10fc361835c856ba4233ef5ea135b919bf3dce97" },
-    ["nvim-autopairs"] = { branch = "master", commit = "3172f40c16563db871a58f20d205c710ad782311" },
-    ["nvim-dap"] = { branch = "master", commit = "cfa2d58f4537aca6ca83e2de1a0d9f1491121264" },
+    ["nvim-autopairs"] = { branch = "master", commit = "f44225babc62e66ab77e4a9ab3af5223cbe518e4" },
+    ["nvim-dap"] = { branch = "master", commit = "844fb68fb8716fb85e68e133668f4f195ac7aa5f" },
     ["nvim-dap-ui"] = { branch = "master", commit = "cc9dd33aade7f20bae414d0cba163bc60d4d4b43" },
-    ["nvim-lspconfig"] = { branch = "master", commit = "cc404d425c7752f56b8eaa269107be44d888ea51" },
+    ["nvim-lspconfig"] = { branch = "master", commit = "6658acf2ccc5234cc779207df69e0c82abb6b5f4" },
     ["nvim-nio"] = { branch = "master", commit = "edcc181a875301dd21840189aa2f2f9ad69fc172" },
     ["nvim-surround"] = { branch = "main", commit = "8b47db616ef658b8fc27e61db2896aa2f40134de" },
-    ["nvim-treesitter"] = { branch = "main", commit = "610734c5d3e59761d5f79318d120633374537fa5" },
-    ["nvim-treesitter-context"] = { branch = "master", commit = "67f432e59ebddc2a65535b81750cb68e73d11e01" },
-    ["nvim-web-devicons"] = { branch = "master", commit = "ec309a0eaff6ea967e58c275996155ab5c16938d" },
-    ["oil.nvim"] = { branch = "master", commit = "d3733d933833a0e59b813ecec99341527adf0c28" },
-    ["outline.nvim"] = { branch = "main", commit = "03ce1482222dc2bf1f781559508301f05382936d" },
+    ["nvim-treesitter"] = { branch = "main", commit = "f06404ea8171441169e7007c9d2729942e864db3" },
+    ["nvim-treesitter-context"] = { branch = "master", commit = "020b45f4e7ae427bbd1f2379079c13b34319fd3b" },
+    ["nvim-web-devicons"] = { branch = "master", commit = "a4ae0b8c865d28e45eb364168ec0548cc54ab82b" },
+    ["oil.nvim"] = { branch = "master", commit = "4111fbea7a68b1f64527f3e531f78be895b286ee" },
+    ["outline.nvim"] = { branch = "main", commit = "6f95d46ff1d128fd4e6ec77f660caec6ad40a122" },
     ["persistence.nvim"] = { branch = "main", commit = "b20b2a7887bd39c1a356980b45e03250f3dce49c" },
     ["plenary.nvim"] = { branch = "master", commit = "74b06c6c75e4eeb3108ec01852001636d85a932b" },
     ["rainbow-delimiters.nvim"] = { branch = "master", commit = "65734f76783705255d9ede8a6e4692e1572801a5" },
@@ -226,7 +230,7 @@ local SETTINGS = {
   debug           = true,    -- DAP support; adapters still download on first <F5>
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
-  ui2             = false,   -- Neovim 0.12's experimental message UI (no more "Press ENTER")
+  ui2             = false,   -- Neovim's experimental message UI (no more "Press ENTER")
   agent           = true,    -- <leader>a… keys that send code to an AI agent
   agent_send      = "location", -- "location": file and lines; "code": the code itself too
   agent_cmd       = "",        -- the agent <leader>aa runs outside tmux; "" = choose from a menu
@@ -2768,7 +2772,7 @@ end
 -- <leader> in a mapping stands for this key. It must be set before any
 -- mapping is made: a mapping records the leader at the time it is created.
 vim.g.mapleader = SETTINGS.leader
--- vim._core.ui2 is internal and experimental in 0.12, hence pcall.
+-- vim._core.ui2 is internal and still experimental, hence pcall.
 if SETTINGS.ui2 then pcall(function() require("vim._core.ui2").enable({}) end) end
 
 for _, d in ipairs({ DIR.bin, DIR.runtimes, DIR.records, DIR.gens, DIR.clangd, DIR.xdg, DIR.dl }) do
@@ -3201,7 +3205,7 @@ package.preload["longhand.habits"] = function()
   -- Briefly highlight what was just yanked.
   vim.api.nvim_create_autocmd("TextYankPost", {
     group = habits,
-    callback = function() vim.hl.on_yank({ timeout = 150 }) end,
+    callback = function() vim.hl.hl_op({ timeout = 150 }) end,
   })
 
   -- The parameter being typed, in the signature window that opens after "(":
@@ -3344,7 +3348,7 @@ package.preload["longhand.habits"] = function()
     vim.api.nvim_win_call(win, function() vim.cmd("diffthis") end)
     vim.b[buf].longhand_compare = disk
     vim.api.nvim_create_autocmd("BufWipeout", {
-      buffer = disk, once = true,
+      buf = disk, once = true,
       callback = function()
         vim.schedule(function()
           if vim.api.nvim_buf_is_valid(buf) then vim.b[buf].longhand_compare = nil end
@@ -3870,7 +3874,7 @@ package.preload["longhand.provision"] = function()
     -- buffer was the last one in the buffer list (the start screen and this
     -- float are both unlisted) and gives it a new empty buffer instead; that
     -- window is closed here and the empty buffer dropped.
-    vim.api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = function()
+    vim.api.nvim_create_autocmd("BufWipeout", { buf = buf, once = true, callback = function()
       vim.schedule(function()
         if not vim.api.nvim_win_is_valid(win) then return end
         local left = vim.api.nvim_win_get_buf(win)
@@ -3898,9 +3902,9 @@ package.preload["longhand.provision"] = function()
               if vim.api.nvim_win_is_valid(win) then pcall(vim.api.nvim_win_close, win, true) end
             end
             for _, key in ipairs({ "q", "<Esc>" }) do
-              vim.keymap.set("n", key, close, { buffer = buf, nowait = true, desc = "Close this window" })
+              vim.keymap.set("n", key, close, { buf = buf, nowait = true, desc = "Close this window" })
             end
-            vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true,
+            vim.api.nvim_create_autocmd("WinLeave", { buf = buf, once = true,
               callback = function() vim.schedule(close) end })
           end
           local line, level = on_exit(code)
@@ -4347,7 +4351,7 @@ package.preload["longhand.provision"] = function()
       if vim.api.nvim_buf_is_loaded(buf) and fts[vim.bo[buf].filetype] then
         -- nvim_exec_autocmds fires an event by hand: here FileType, only for
         -- the autocmds vim.lsp.enable registered (group "nvim.lsp.enable").
-        pcall(vim.api.nvim_exec_autocmds, "FileType", { group = "nvim.lsp.enable", buffer = buf })
+        pcall(vim.api.nvim_exec_autocmds, "FileType", { group = "nvim.lsp.enable", buf = buf })
       end
     end
   end
@@ -4745,7 +4749,7 @@ package.preload["longhand.lsp"] = function()
   end
 
   -- LspAttach fires each time a language server attaches to a buffer;
-  -- ev.data.client_id says which server. Mappings made with buffer = buf exist
+  -- ev.data.client_id says which server. Mappings made with buf = buf exist
   -- in that buffer only, so they never shadow anything elsewhere.
   -- The symbol under the cursor, highlighted where else this file uses it: the
   -- server's answer (the same variable, not the same word), places that change
@@ -4786,7 +4790,7 @@ package.preload["longhand.lsp"] = function()
     group = vim.api.nvim_create_augroup("longhand_lsp", { clear = true }),
     callback = function(ev)
       local buf = ev.buf
-      local function bmap(id, rhs) Keys.bind(id, rhs, { buffer = buf }) end
+      local function bmap(id, rhs) Keys.bind(id, rhs, { buf = buf }) end
 
       -- Neovim's own gr… keys, shown in the fuzzy finder as kickstart does: a
       -- list with a preview when there are several answers, a jump when one.
@@ -4813,11 +4817,11 @@ package.preload["longhand.lsp"] = function()
 
       local client = vim.lsp.get_client_by_id(ev.data.client_id)
       if symbols.group and client and client:supports_method("textDocument/documentHighlight")
-        and #vim.api.nvim_get_autocmds({ group = symbols.group, buffer = buf }) == 0 then
+        and #vim.api.nvim_get_autocmds({ group = symbols.group, buf = buf }) == 0 then
         -- Asked once per resting place: keys that do not move the cursor (a
         -- command, <Esc>) end in another CursorHold, and highlights would pile up.
         vim.api.nvim_create_autocmd("CursorHold", {
-          group = symbols.group, buffer = buf,
+          group = symbols.group, buf = buf,
           callback = function()
             local at = table.concat(vim.api.nvim_win_get_cursor(0), ":")
             if not symbols.on or vim.b[buf].lh_symbol_at == at then return end
@@ -4826,7 +4830,7 @@ package.preload["longhand.lsp"] = function()
           end,
         })
         vim.api.nvim_create_autocmd({ "CursorMoved", "InsertEnter", "BufLeave" }, {
-          group = symbols.group, buffer = buf,
+          group = symbols.group, buf = buf,
           callback = function() vim.b[buf].lh_symbol_at = nil; vim.lsp.buf.clear_references() end,
         })
       end
@@ -4845,7 +4849,7 @@ package.preload["longhand.lsp"] = function()
               if err or not result then
                 notify("clangd: no matching source/header found", vim.log.levels.WARN)
               else
-                vim.cmd.edit(vim.uri_to_fname(result))
+                vim.cmd.edit(vim.uri.to_fname(result))
               end
             end, buf)
         end)
@@ -4969,7 +4973,7 @@ package.preload["longhand.run"] = function()
     runner = Terminal:new({
       cmd = cmd, direction = "float", close_on_exit = false, hidden = true,
       -- Once the program ends, `q` in Normal mode closes the window.
-      on_open = function(t) Keymaps.map("n", "q", function() t:close() end, { buffer = t.bufnr, nowait = true }) end,
+      on_open = function(t) Keymaps.map("n", "q", function() t:close() end, { buf = t.bufnr, nowait = true }) end,
     })
     runner:toggle()
   end
@@ -5363,8 +5367,8 @@ package.preload["longhand.agent"] = function()
     -- in sidekick.nvim; none of the listed agents uses Ctrl+Q). Neovim's own
     -- Ctrl+\ Ctrl+N works as well.
     local function agent_keys(buf)
-      Keys.bind("agent.esc", "<Esc>", { buffer = buf })
-      Keys.bind("agent.leave", [[<C-\><C-n>]], { buffer = buf })
+      Keys.bind("agent.esc", "<Esc>", { buf = buf })
+      Keys.bind("agent.leave", [[<C-\><C-n>]], { buf = buf })
     end
     -- Show the agent's window, starting the agent first when none is running.
     -- Paths sent to it are relative to the directory it was started in.
@@ -6265,7 +6269,7 @@ package.preload["longhand.plugins"] = function()
           -- these keys exist only there.
           on_attach = function(buf)
             local gs = require("gitsigns")
-            local o = { buffer = buf }
+            local o = { buf = buf }
             -- ]c / [c as kickstart has them: in a diff window Neovim's own
             -- "next / previous difference", elsewhere the next git change.
             local function change(dir, key)
@@ -6618,7 +6622,7 @@ package.preload["longhand.dashboard"] = function()
     for _, item in ipairs(DASH_ITEMS) do
       -- Fuzzy-finder items go through the fzf guard (section 9), like their keys.
       local sub = item[3]:match("^FzfLua (%S+)$")
-      Keymaps.map("n", item[1], sub and Provision.fzf_cmd(sub) or ("<cmd>" .. item[3] .. "<CR>"), { buffer = buf, nowait = true, desc = item[2] })
+      Keymaps.map("n", item[1], sub and Provision.fzf_cmd(sub) or ("<cmd>" .. item[3] .. "<CR>"), { buf = buf, nowait = true, desc = item[2] })
     end
     dash_render()
     local g = vim.api.nvim_create_augroup("longhand_dashboard", { clear = true })
@@ -6627,7 +6631,7 @@ package.preload["longhand.dashboard"] = function()
     vim.defer_fn(dash_render, 50)
     vim.api.nvim_create_autocmd("User", { group = g, pattern = "VeryLazy", callback = dash_render })
     vim.api.nvim_create_autocmd("ColorScheme", { group = g, callback = function() dash_highlights(); dash_render() end })
-    vim.api.nvim_create_autocmd("BufWipeout", { group = g, buffer = buf, callback = function()
+    vim.api.nvim_create_autocmd("BufWipeout", { group = g, buf = buf, callback = function()
       dash.buf = nil
       pcall(vim.api.nvim_del_augroup_by_id, g)
     end })
@@ -6910,14 +6914,14 @@ package.preload["longhand.commands"] = function()
     -- put back there.
     vim.api.nvim_win_set_cursor(win, { #head + 1, 1 })
     vim.api.nvim_create_autocmd("CursorMoved", {
-      buffer = buf,
+      buf = buf,
       callback = function()
         local row = vim.api.nvim_win_get_cursor(0)[1]
         row = math.max(#head + 1, math.min(row, #head + #items))
         vim.api.nvim_win_set_cursor(0, { row, 1 })
       end,
     })
-    local o = { buffer = buf, nowait = true }
+    local o = { buf = buf, nowait = true }
     Keymaps.map("n", "<Space>", toggle, o)
     Keymaps.map("n", "a", function() set_all(true) end, o)
     Keymaps.map("n", "n", function() set_all(false) end, o)
@@ -7263,9 +7267,9 @@ package.preload["longhand.commands"] = function()
     })
     -- A floating window inherits the editor's line numbers; a report has none.
     vim.wo[win].number, vim.wo[win].relativenumber = false, false
-    -- q closes the window; buffer = buf keeps this mapping inside it, nowait
+    -- q closes the window; buf = buf keeps this mapping inside it, nowait
     -- answers at once even if longer mappings start with q.
-    Keymaps.map("n", "q", "<cmd>close<CR>", { buffer = buf, nowait = true })
+    Keymaps.map("n", "q", "<cmd>close<CR>", { buf = buf, nowait = true })
   end
 
   sub("doctor", function()
