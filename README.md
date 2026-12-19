@@ -212,7 +212,7 @@ Gemini CLI, …); Longhand sends it code and shows what it changed.
   terminal `Esc` goes to the agent; `Ctrl+Q` returns to Normal mode.
 - **Its changes**: files it writes reload within a second. If you have
   unsaved edits in the same file, you are told: `:e!` takes its version, `:w!`
-  keeps yours, `:Longhand compare` shows both to merge (`]c`, `do`, then `:w!`).
+  keeps yours, `:DiffOrig` shows both to merge (`]c`, `do`, then `:w!`).
   `<leader>gd` reviews everything not committed.
 - **Its own worktree**, for a longer task, so it never touches your files:
   `git worktree add ../proj-agent -b agent/task`, start the agent there, review

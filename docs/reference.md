@@ -985,7 +985,7 @@ To skip the list altogether, set `agent_cmd` to the command (for example
 **Seeing what it changed.** Files the agent writes reload by themselves
 within a second. A file you have unsaved edits in is not touched: a message
 says so, and `:e!` takes the agent's version, `:w!` keeps yours, or
-`:Longhand compare` puts the file as it is on disk (left, read-only) beside
+`:DiffOrig` puts the file as it is on disk (left, read-only) beside
 your buffer (right) to merge by hand: `]c` / `[c` move between differences,
 `do` takes the disk's version of one into your buffer; then `:w!`, and the
 same command closes the comparison. `<leader>gd` shows
@@ -1074,9 +1074,9 @@ then its arguments (generations, languages, directories).
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
 | `:Longhand agent` | Choose the AI agent `<leader>aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
-| `:Longhand compare` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
+| `:DiffOrig` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close); Vim's name for it |
 | `:ColumnGuidesToggle` / `On` / `Off` | Column guides |
 | `:LspInfo` | Alias for `:checkhealth vim.lsp` |
 | `:Mason`, `:Lazy` | Package and plugin managers |
@@ -1519,7 +1519,7 @@ file that was never saved, whose Nvim died, asks too (`modified: no`, the file
 opened: `:e`, `nvim file`, or Enter in the finder.
 
 - Read `modified:` and whether `(STILL RUNNING)` follows the process ID.
-- Unsaved changes you want: press `R` to recover them, then `:Longhand compare`
+- Unsaved changes you want: press `R` to recover them, then `:DiffOrig`
   to see them against the file on disk; `:w!` keeps them, `:e!` drops them.
   Neovim does not delete the swap file after recovering, so the prompt comes
   back (`:e!` brings it at once): press `D`.

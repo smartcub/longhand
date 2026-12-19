@@ -3319,14 +3319,14 @@ package.preload["longhand.habits"] = function()
           vim.log.levels.WARN)
       elseif vim.bo[ev.buf].modified then
         vim.v.fcs_choice = ""
-        notify(("%s changed on disk and you have unsaved edits: :Longhand compare shows both; "
+        notify(("%s changed on disk and you have unsaved edits: :DiffOrig shows both; "
           .. ":e! loads the disk version, :w! keeps yours."):format(name), vim.log.levels.WARN)
       else
         vim.v.fcs_choice = "reload"
       end
     end,
   })
-  -- :Longhand compare: the file as it is on disk, read-only, on the left of
+  -- :DiffOrig: the file as it is on disk, read-only, on the left of
   -- the buffer, both in diff mode, each window labelled in its winbar. Merge
   -- with Neovim's own diff keys (]c [c to move, do to take the disk's version
   -- of a change), then :w! (the file on disk is newer than the buffer, so a
@@ -3380,7 +3380,13 @@ package.preload["longhand.habits"] = function()
   if not HEADLESS then
     uv.new_timer():start(1000, 1000, vim.schedule_wrap(check_disk))
   end
-  return { habits = habits, compare_disk = compare_disk }
+  -- :DiffOrig is Vim's name for this (its defaults.vim has one); Neovim only
+  -- shows it in its help. Should Neovim come to define it, its own stays.
+  if vim.fn.exists(":DiffOrig") == 0 then
+    vim.api.nvim_create_user_command("DiffOrig", compare_disk,
+      { desc = "Compare this buffer with the file on disk (again: close)" })
+  end
+  return { habits = habits }
 end
 local Habits = require("longhand.habits")
 
@@ -7417,10 +7423,6 @@ package.preload["longhand.commands"] = function()
   sub("add", function(cmd) add_plugin(cmd.args) end, {
     nargs = 1, usage = "owner/repo | <git URL>", desc = "Declare and install a new plugin (owner/repo or a git URL)",
   })
-
-  -- :Longhand compare — the file on disk beside the buffer, in diff mode (6).
-  sub("compare", function() Habits.compare_disk() end,
-    { desc = "Compare this buffer with the file on disk (again: close)" })
 
   -- :Longhand agent — choose the agent <leader>aa runs outside tmux (11a).
   sub("agent", function()
