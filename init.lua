@@ -228,6 +228,7 @@ local SETTINGS = {
   yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
   todo            = true,    -- TODO, FIXME, NOTE… stand out in comments; <leader>st lists them
   debug           = true,    -- DAP support; adapters still download on first <F5>
+  build           = true,    -- <F7> builds; <C-F5> builds CMake and Make projects first; :Longhand clean, rebuild, target
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
   ui2             = false,   -- Neovim's experimental message UI (no more "Press ENTER")
@@ -270,6 +271,7 @@ local SETTINGS = {
 --   when    the setting that must be on for the key to exist
 --   readme  listed in README's summary as well
 --   doc     the manual's description, when it says more than the short one
+--   cmd     the :Longhand command that does the same, for an action with no key
 -- @@KEYS BEGIN
 local KEYS = {
   families = {
@@ -483,7 +485,14 @@ local KEYS = {
     -- that send neither.
     { "run.start", "n", { "<C-F5>", "<F29>", "<leader>r" }, "Run (project, else this file)", family = "run",
       readme = true,
-      doc = "Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file" },
+      doc = "Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file; CMake and Make build first" },
+    { "run.build", "n", "<F7>", "Build (project, else this file)", family = "run", readme = true, when = "build",
+      doc = "Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file" },
+    { "run.clean", "n", {}, "Clean the build", family = "run", when = "build", cmd = "Longhand clean",
+      doc = "Clean the build with the build system's own command (make clean, cargo clean …)" },
+    { "run.rebuild", "n", {}, "Rebuild (clean, then build)", family = "run", when = "build", cmd = "Longhand rebuild" },
+    { "run.target", "n", {}, "Pick the program to run", family = "run", when = "build", cmd = "Longhand target",
+      doc = "Pick again the program Run starts in a CMake or Make project (kept for this session)" },
     { "debug.continue", "n", "<F5>", "Debug: continue / start", family = "run", readme = true, scope = "plugin",
       when = "debug", doc = "Debug: start or continue (fetches the adapter on first use)" },
     { "debug.stop", "n", { "<S-F5>", "<F17>", "<leader>dt" }, "Debug: stop", family = "run", readme = true,
@@ -4928,24 +4937,25 @@ local Lsp = require("longhand.lsp")
 package.preload["longhand.run"] = function()
 
   -- <C-F5> runs the project around the current file, or the file itself when
-  -- there is no recognised build file. It uses a floating terminal; press
-  -- <Esc> then q to close it after the program ends.
+  -- there is no recognised build file; <F7> builds it. Both use a floating
+  -- terminal; press <Esc> then q to close it after the program ends.
   local function q(s) return vim.fn.shellescape(s) end
   local CD = IS_WIN and "cd /d " or "cd "
 
-  local function compile_and_run(compiler, extra, file)
+  -- only: compile, without running.
+  local function compile_and_run(compiler, extra, file, only)
     local dir, name = vim.fs.dirname(file), vim.fs.basename(file)
     local stem = name:gsub("%.[^.]+$", "")
     local out = stem .. (IS_WIN and ".exe" or ".out")
-    return ("%s%s && %s %s %s -o %s && %s"):format(CD, q(dir), compiler, q(name), extra, q(out),
-      IS_WIN and q(out) or ("./" .. q(out)))
+    local cmd = ("%s%s && %s %s %s -o %s"):format(CD, q(dir), compiler, q(name), extra, q(out))
+    return only and cmd or cmd .. " && " .. (IS_WIN and q(out) or ("./" .. q(out)))
   end
 
   local RUN_FILE = {
-    c      = function(f) return compile_and_run(exe("gcc") and "gcc" or "clang", "-O2 -Wall", f) end,
-    cpp    = function(f) return compile_and_run(exe("g++") and "g++" or "clang++", "-std=c++20 -O2 -Wall", f) end,
+    c      = function(f, only) return compile_and_run(exe("gcc") and "gcc" or "clang", "-O2 -Wall", f, only) end,
+    cpp    = function(f, only) return compile_and_run(exe("g++") and "g++" or "clang++", "-std=c++20 -O2 -Wall", f, only) end,
     python = function(f) return (Provision.python_cmd() or "python3") .. " -u " .. q(f) end,
-    rust   = function(f) return compile_and_run("rustc", "", f) end,
+    rust   = function(f, only) return compile_and_run("rustc", "", f, only) end,
     go     = function(f) return "go run " .. q(f) end,
     java   = function(f) return "java " .. q(f) end,
     javascript = function(f) return "node " .. q(f) end,
@@ -4955,59 +4965,198 @@ package.preload["longhand.run"] = function()
     sh     = function(f) return "sh " .. q(f) end,
     bash   = function(f) return "bash " .. q(f) end,
   }
+  local COMPILED = { c = true, cpp = true, rust = true }   -- what <F7> can build alone
 
-  -- Project markers, most specific first.
-  local RUN_PROJECT = {
-    { "Cargo.toml", "cargo run" },
-    { "go.mod", "go run ." },
-    { "CMakeLists.txt", "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build" },
-    { "Makefile", "make" }, { "makefile", "make" }, { "GNUmakefile", "make" },
-    { "package.json", "npm start" },
-    { "pom.xml", "mvn -q package" },
-    { "build.gradle", IS_WIN and "gradlew.bat run" or "./gradlew run" },
-    { "build.gradle.kts", IS_WIN and "gradlew.bat run" or "./gradlew run" },
+  -- Build systems, most specific first: the file that marks one, and its
+  -- commands. run: a command that builds and runs by itself; without one,
+  -- <C-F5> builds, then runs the program you pick from those found under
+  -- out ({ directory, depth }). Longhand only calls these: what is rebuilt,
+  -- and how (Debug or Release), is the project's business.
+  local GRADLE = IS_WIN and "gradlew.bat" or "./gradlew"
+  local CONFIGURE = "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+  local MAKE = { build = "make", clean = "make clean", out = { { ".", 1 }, { "build", 3 }, { "bin", 3 } } }
+  local PROJECT = {
+    { "Cargo.toml", build = "cargo build", run = "cargo run", clean = "cargo clean", out = { { "target/debug", 1 } } },
+    { "go.mod", build = "go build ./...", run = "go run .", clean = "go clean" },
+    { "CMakeLists.txt", build = CONFIGURE .. " && cmake --build build", clean = "cmake --build build --target clean",
+      rebuild = CONFIGURE .. " && cmake --build build --clean-first", out = { { "build", 4 } } },
+    vim.tbl_extend("force", { "Makefile" }, MAKE),
+    vim.tbl_extend("force", { "makefile" }, MAKE),
+    vim.tbl_extend("force", { "GNUmakefile" }, MAKE),
+    { "package.json", build = "npm run build", run = "npm start" },
+    { "pom.xml", build = "mvn -q package", run = "mvn -q package", clean = "mvn -q clean" },
+    { "build.gradle", build = GRADLE .. " build", run = GRADLE .. " run", clean = GRADLE .. " clean" },
+    { "build.gradle.kts", build = GRADLE .. " build", run = GRADLE .. " run", clean = GRADLE .. " clean" },
   }
 
+  -- The project around the current file: its root and its PROJECT row.
+  local function project()
+    local file = vim.api.nvim_buf_get_name(0)
+    local start = file ~= "" and vim.fs.dirname(file) or uv.cwd()
+    local best_root, best
+    for _, m in ipairs(PROJECT) do
+      local root = vim.fs.root(start, m[1])
+      -- Prefer the nearest root; markers earlier in the list win ties.
+      if root and (not best_root or #root > #best_root) then best_root, best = root, m end
+    end
+    return best_root, best
+  end
+
+  -- One terminal for builds and runs: a new command replaces the last.
+  -- on_exit(code) runs once the command ends.
   local runner
-  local function run_in_terminal(cmd)
+  local function run_in_terminal(cmd, title, on_exit)
     local ok, Terminal = pcall(function() return require("toggleterm.terminal").Terminal end)
-    if not ok then return vim.cmd("botright split | terminal " .. cmd) end
+    if not ok then
+      vim.cmd("botright new")
+      return vim.fn.jobstart(cmd, { term = true, on_exit = on_exit and function(_, code) on_exit(code) end })
+    end
     if runner then pcall(function() runner:shutdown() end) end
     runner = Terminal:new({
-      cmd = cmd, direction = "float", close_on_exit = false, hidden = true,
+      cmd = cmd, direction = "float", close_on_exit = false, hidden = true, display_name = title,
       -- Once the program ends, `q` in Normal mode closes the window.
       on_open = function(t) Keymaps.map("n", "q", function() t:close() end, { buf = t.bufnr, nowait = true }) end,
+      on_exit = on_exit and function(_, _, code) vim.schedule(function() on_exit(code) end) end,
     })
     runner:toggle()
+  end
+
+  -- A program the build made, told by its first bytes (ELF, Mach-O, PE), so
+  -- scripts are left out, and by its name, so libraries and objects are too.
+  local MACHO = { ["\207\250\237\254"] = true, ["\206\250\237\254"] = true, ["\254\237\250\207"] = true,
+    ["\254\237\250\206"] = true, ["\202\254\186\190"] = true }
+  local function is_program(path)
+    local name = vim.fs.basename(path)
+    if IS_WIN then
+      if not name:lower():match("%.exe$") then return false end
+    elseif vim.fn.executable(path) ~= 1 or name:match("%.so$") or name:match("%.so%.") or name:match("%.dylib$")
+      or name:match("%.o$") or name:match("%.class$") then
+      return false
+    end
+    local f = io.open(path, "rb")
+    if not f then return false end
+    local head = f:read(4) or ""
+    f:close()
+    return head == "\127ELF" or MACHO[head] or (IS_WIN and head:sub(1, 2) == "MZ") or false
+  end
+
+  -- Programs under a project's out directories, as paths from its root.
+  -- CMakeFiles holds CMake's own test programs; _deps, other projects' ones.
+  local SKIP = { CMakeFiles = true, _deps = true, [".git"] = true }
+  local function programs(root, out)
+    local found = {}
+    for _, o in ipairs(out or {}) do
+      local dir = vim.fs.normalize(joinpath(root, o[1]))
+      if vim.fn.isdirectory(dir) == 1 then
+        for name, kind in vim.fs.dir(dir, { depth = o[2], skip = function(d) return not SKIP[vim.fs.basename(d)] end }) do
+          if kind == "file" and is_program(joinpath(dir, name)) then
+            found[#found + 1] = vim.fs.normalize(joinpath(o[1], name)):gsub("^%./", "")
+          end
+        end
+      end
+    end
+    table.sort(found)
+    return found
+  end
+
+  -- The program <C-F5> runs: the one you picked this session, else the only
+  -- one found, else you choose. Kept for this session only: a choice
+  -- remembered longer could quietly run a program that is out of date.
+  local picked = {}   -- project root -> path from the root (or a full path you typed)
+  local function full(root, p) return (p:match("^/") or p:match("^%a:[/\\]")) and p or joinpath(root, p) end
+  local function pick(root, m, cb, again)
+    local known = picked[root]
+    if known and not again and uv.fs_stat(full(root, known)) then return cb(known) end
+    local function take(p)
+      if not p or p == "" then return end
+      picked[root] = p
+      cb(p)
+    end
+    local found = programs(root, m.out)
+    if #found == 1 and not again then return take(found[1]) end
+    if #found == 0 then
+      return vim.ui.input({ prompt = "No program found. Program to run: ", default = root .. "/", completion = "file" }, take)
+    end
+    vim.ui.select(found, { prompt = "Program to run" }, take)
+  end
+
+  local function run_program(root, rel)
+    local path = vim.fs.normalize(full(root, rel))
+    run_in_terminal(CD .. q(root) .. " && " .. q(path), "Run: " .. rel)
+  end
+
+  -- Build the project (or compile this file); then(root, m) once it succeeds.
+  -- A failed build stays on screen and goes no further.
+  local function build(then_, cmd_of)
+    local root, m = project()
+    if not root then
+      local ft = vim.bo.filetype
+      local file = vim.api.nvim_buf_get_name(0)
+      if file == "" or not COMPILED[ft] then
+        return notify(("Nothing to build: %s files run as they are (%s runs this one)."):format(
+          ft ~= "" and ft or "these", Keys.keytext("run.start")), vim.log.levels.WARN)
+      end
+      vim.cmd("silent! write")
+      return run_in_terminal(RUN_FILE[ft](file, true), "Build: " .. vim.fs.basename(file))
+    end
+    local cmd = (cmd_of or function(p) return p.build end)(m)
+    vim.cmd("silent! wall")
+    run_in_terminal(CD .. q(root) .. " && " .. cmd, "Build: " .. m[1], then_ and function(code)
+      if code == 0 then
+        if runner then pcall(function() runner:shutdown() end) end
+        then_(root, m)
+      end
+    end)
   end
 
   local function run_file()
     vim.cmd("silent! write")
     local file = vim.api.nvim_buf_get_name(0)
-    local build = RUN_FILE[vim.bo.filetype]
-    if file == "" or not build then
+    local cmd = RUN_FILE[vim.bo.filetype]
+    if file == "" or not cmd then
       return notify("Don't know how to run filetype '" .. vim.bo.filetype .. "'.", vim.log.levels.WARN)
     end
-    run_in_terminal(build(file))
+    run_in_terminal(cmd(file))
   end
 
+  -- Run: a build system that runs by itself does; CMake and Make build, then
+  -- the program runs (SETTINGS.build off: they only build, as before).
   local function run_project()
-    vim.cmd("silent! wall")
-    local file = vim.api.nvim_buf_get_name(0)
-    local start = file ~= "" and vim.fs.dirname(file) or uv.cwd()
-    local best_root, best_cmd
-    for _, m in ipairs(RUN_PROJECT) do
-      local root = vim.fs.root(start, m[1])
-      -- Prefer the nearest root; markers earlier in the list win ties.
-      if root and (not best_root or #root > #best_root) then best_root, best_cmd = root, m[2] end
+    local root, m = project()
+    if not root then return run_file() end
+    if m.run or not SETTINGS.build then
+      vim.cmd("silent! wall")
+      return run_in_terminal(CD .. q(root) .. " && " .. (m.run or m.build))
     end
-    if not best_root then return run_file() end
-    run_in_terminal(CD .. q(best_root) .. " && " .. best_cmd)
+    build(function() pick(root, m, function(rel) run_program(root, rel) end) end)
+  end
+
+  -- :Longhand clean / rebuild: what the build system calls them.
+  local function clean()
+    local root, m = project()
+    if not root then return notify("Nothing to clean: no build file (CMakeLists.txt, Makefile, Cargo.toml …) here.") end
+    if not m.clean then return notify(m[1] .. " has no standard clean command: run yours in a terminal.") end
+    run_in_terminal(CD .. q(root) .. " && " .. m.clean, "Clean: " .. m[1])
+  end
+  local function rebuild()
+    local root, m = project()
+    if not root then return build() end
+    if not (m.rebuild or m.clean) then return notify(m[1] .. " has no standard clean command: run yours in a terminal.") end
+    build(nil, function(p) return p.rebuild or p.clean .. " && " .. p.build end)
+  end
+  -- :Longhand target: choose again which program <C-F5> runs.
+  local function target()
+    local root, m = project()
+    if not (root and m.out and not m.run) then
+      return notify("Nothing to pick: " .. (root and m[1] .. " runs the program itself." or "no CMake or Make project here."))
+    end
+    pick(root, m, function(rel) notify("Program: " .. rel) end, true)
   end
 
   -- One run key: the project when there is one, else this file (run_project
   -- falls back to run_file by itself).
   Keys.bind("run.start", run_project)
+  if SETTINGS.build then Keys.bind("run.build", function() build() end) end
 
   -- Debug adapters, fetched on the first <F5> in a language that has one.
   local DAP = {
@@ -5135,7 +5284,8 @@ package.preload["longhand.run"] = function()
         rejected, rejected == 1 and " was" or "s were"), vim.log.levels.WARN)
     end
   end
-  return { dap_continue = dap_continue, dap_end = dap_end }
+  return { dap_continue = dap_continue, dap_end = dap_end, build = build, clean = clean, rebuild = rebuild,
+    target = target, project = project, pick = pick }
 end
 local Run = require("longhand.run")
 
@@ -6737,6 +6887,14 @@ package.preload["longhand.commands"] = function()
     nargs = "*", usage = "<language>… | all", desc = "Provision language tooling now",
     complete = function() return vim.list_extend({ "all" }, vim.tbl_keys(Languages.LANGS)) end,
   })
+
+  -- :Longhand build / clean / rebuild / target — what <F7> and its kin do (section 11).
+  if SETTINGS.build then
+    sub("build", function() Run.build() end, { desc = "Build the project, else compile this file" })
+    sub("clean", Run.clean, { desc = "Clean the build" })
+    sub("rebuild", Run.rebuild, { desc = "Clean, then build" })
+    sub("target", Run.target, { desc = "Pick the program Run starts" })
+  end
 
   -- :Longhand prewarm [dir] — scan a project and provision every language it contains.
   sub("prewarm", function(cmd)

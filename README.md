@@ -151,7 +151,7 @@ Keys come in families, one meaning each, so there are fewer to remember.
 | Lists | `<leader>xq` Quickfix list (toggle) · `<leader>xl` Location list (toggle) |
 | Toggles | `<leader>tf` Toggle format-on-save |
 | Git | `]c` Next git change · `[c` Previous git change · `<leader>hp` Preview this git change · `<leader>hr` Discard this git change (u restores it) · `<leader>hb` Who changed this line, in which commit · `<leader>gd` Review uncommitted changes (toggle) · `<leader>gD` Review a branch against its base (toggle) · `<leader>gl` Commit history of the repository (toggle) · `<leader>gL` Commit history of this file (toggle) · `<leader>gg` Commit graph (toggle) |
-| Running and debugging | `<C-F5>` `<leader>r` Run (project, else this file) · `<F5>` Debug: continue / start · `<S-F5>` `<leader>dt` Debug: stop · `<F9>` `<leader>db` Debug: toggle breakpoint · `<F10>` Debug: step over · `<F11>` Debug: step into · `<S-F11>` `<leader>do` Debug: step out |
+| Running and debugging | `<C-F5>` `<leader>r` Run (project, else this file) · `<F7>` Build (project, else this file) · `<F5>` Debug: continue / start · `<S-F5>` `<leader>dt` Debug: stop · `<F9>` `<leader>db` Debug: toggle breakpoint · `<F10>` Debug: step over · `<F11>` Debug: step into · `<S-F11>` `<leader>do` Debug: step out |
 | AI agent | `<leader>as` Send this file to the agent · `<leader>as` (Visual) Send the selection to the agent · `<leader>at` Choose the agent (inside tmux: its pane) · `<leader>aa` Agent terminal (toggle) |
 | Sessions | `<leader>qs` Restore session (this directory) · `<leader>ql` Restore last session |
 | Configuration and help | `<leader>le` Edit init.lua · `<leader>lh` Help · `<leader>lk` Keys |
@@ -246,7 +246,7 @@ Mason.
 Saving formats only where the project has adopted the formatter (a
 `.clang-format`, a Prettier config, `[tool.ruff]`, …); Go and Rust always.
 `<leader>cf` formats at any time. C/C++ needs `compile_commands.json`
-(CMake: `<C-F5>` creates it; Make: `bear -- make`). To add a language, add a row
+(CMake: `<F7>` creates it; Make: `bear -- make`). To add a language, add a row
 to `LANGS` in `init.lua`.
 
 Details: [Languages](docs/reference.md#languages) (what each needs, adding a language,
@@ -269,6 +269,7 @@ change until `:Longhand pin`.
 | `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
 | `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
+| `build` | `true` | `<F7>` builds; `<C-F5>` builds CMake and Make projects first ([details](docs/reference.md#building-and-running)) |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |

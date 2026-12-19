@@ -593,7 +593,11 @@ in files tracked by git. Your own keys replace these through `keys` in
 
 | Key | Action |
 |:--|:--|
-| `<C-F5>` `<leader>r` | Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file |
+| `<C-F5>` `<leader>r` | Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file; CMake and Make build first |
+| `<F7>` | Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file |
+| no key: `:Longhand clean` | Clean the build with the build system's own command (make clean, cargo clean …) |
+| no key: `:Longhand rebuild` | Rebuild (clean, then build) |
+| no key: `:Longhand target` | Pick again the program Run starts in a CMake or Make project (kept for this session) |
 | `<F5>` | Debug: start or continue (fetches the adapter on first use) |
 | `<S-F5>` `<leader>dt` | Debug: stop |
 | `<F9>` `<leader>db` | Debug: toggle breakpoint |
@@ -1070,6 +1074,9 @@ then its arguments (generations, languages, directories).
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
 | `:Longhand agent` | Choose the AI agent `<leader>aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
+| `:Longhand build` | Build the project, else compile this file (as `<F7>`; [Building and running](#building-and-running)) |
+| `:Longhand clean` / `rebuild` | Clean the build with the build system's own command; clean, then build |
+| `:Longhand target` | Pick again the program `<C-F5>` runs in a CMake or Make project |
 | `:Longhand compare` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
@@ -1151,6 +1158,39 @@ goes back to the file it showed when you pressed `<F5>`.
 - **intelephense**'s free tier covers completion, diagnostics and navigation;
   renaming and some refactors need a licence.
 - **basedpyright** runs with `typeCheckingMode = "standard"`.
+
+### Building and running
+
+Longhand calls the project's build system and leaves the rest to it: it never
+changes `CMakeLists.txt`, a `Makefile` or any other project file, and writes
+nothing of its own into the project. What is rebuilt, and how (Debug or
+Release), is the project's business: Longhand runs the build every time, and
+the build system skips what is up to date.
+
+| Project | `<F7>` builds with | `<C-F5>` runs | `:Longhand clean` |
+|:--|:--|:--|:--|
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build` | builds, then the program you pick | `cmake --build build --target clean` |
+| Make | `make` | builds, then the program you pick | `make clean` |
+| Cargo | `cargo build` | `cargo run` | `cargo clean` |
+| Go module | `go build ./...` | `go run .` | `go clean` |
+| npm | `npm run build` | `npm start` | — |
+| Maven | `mvn -q package` | `mvn -q package` | `mvn -q clean` |
+| Gradle | `./gradlew build` | `./gradlew run` | `./gradlew clean` |
+| A single file | C, C++, Rust: compiled, not run | C, C++, Rust compiled, then run; others run as they are | — |
+
+- **The program to run.** In a CMake or Make project, `<C-F5>` looks for the
+  programs the build made (in `build/`; for Make also the project root and
+  `bin/`), telling them by their first bytes, so scripts and libraries are left
+  out. One is used at once, and the run window's title names it; among several
+  you pick one; with none you type its path. The choice holds for this session
+  only: `:Longhand target` picks again.
+- **A failed build** stays on screen, and nothing runs.
+- **`:Longhand rebuild`** cleans, then builds (CMake: `--clean-first`).
+- `:Longhand clean`, `rebuild` and `target` have no key: give them one in
+  [`SETTINGS.keys`](#your-own-keys) (`run.clean`, `run.rebuild`, `run.target`)
+  if you use them often.
+- `build = false` in `SETTINGS`: no `<F7>` and none of these commands, and
+  `<C-F5>` in a CMake or Make project only builds, as before.
 
 ### When the language server cannot find your code
 
@@ -1281,6 +1321,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
 | `todo` | `true` | `TODO`, `FIXME` and the like stand out in comments; `<leader>st` lists them ([Finding things in the project](#finding-things-in-the-project)) |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
+| `build` | `true` | `<F7>` builds; `<C-F5>` builds a CMake or Make project, then runs it; `:Longhand clean`, `rebuild`, `target` ([Building and running](#building-and-running)) |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
 | `ui2` | `false` | Neovim's experimental message UI (removes "Press ENTER" prompts) |
@@ -1499,7 +1540,7 @@ project root.
 
 | Build system | How to get the list |
 |:--|:--|
-| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<C-F5>` runs the same before building |
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<F7>` and `<C-F5>` run the same before building |
 | Make | `bear -- make` ([Bear](https://github.com/rizsotto/Bear), from your package manager): it records the compiler calls of a real build |
 | Meson | Written by default in the build directory; link it to the root, or name that directory `build` |
 
