@@ -6027,7 +6027,9 @@ package.preload["longhand.plugins"] = function()
           cmdline = { completion = { list = { selection = { preselect = false } } } },
           signature = { enabled = true },
           sources = { default = { "lsp", "path", "snippets", "buffer" } },
-          fuzzy = { implementation = "prefer_rust_with_warning" },
+          -- Without git, blink.cmp cannot check its prebuilt matcher's version and
+          -- reports an error before falling back to Lua: go to Lua at once.
+          fuzzy = { implementation = exe("git") and "prefer_rust_with_warning" or "lua" },
         })
       end,
     },
