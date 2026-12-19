@@ -597,8 +597,8 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<F7>` | Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file |
 | no key: `:Project clean` | Clean the build with the build system's own command (make clean, cargo clean …) |
 | no key: `:Project rebuild` | Rebuild (clean, then build) |
-| no key: `:Project target` | Pick again the program Run starts in a CMake or Make project (kept for this session) |
-| `<F5>` | Debug: start or continue (fetches the adapter on first use) |
+| no key: `:Project target` | Pick again the program Run and Debug start in a CMake, Make or Cargo project (kept for this session) |
+| `<F5>` | Debug: start or continue (fetches the adapter on first use); in a CMake, Make or Cargo project, builds first |
 | `<S-F5>` `<leader>dt` | Debug: stop |
 | `<F9>` `<leader>db` | Debug: toggle breakpoint |
 | `<leader>dB` | Debug: conditional breakpoint |
@@ -1088,7 +1088,7 @@ What works on your project rather than on Longhand is a command of its own,
 |:--|:--|
 | `:Project build` | Build the project, else compile this file (as `<F7>`; [Building and running](#building-and-running)) |
 | `:Project clean` / `rebuild` | Clean the build with the build system's own command; clean, then build |
-| `:Project target` | Pick again the program `<C-F5>` runs in a CMake or Make project |
+| `:Project target` | Pick again the program `<C-F5>` runs and `<F5>` debugs in a CMake, Make or Cargo project |
 
 From a terminal: `nvim -l init.lua install`, and, with Longhand's own Neovim
 and the installed file (`~/.local/bin/nvim -l ~/.config/nvim/init.lua …`):
@@ -1134,7 +1134,8 @@ without it runs to its end without stopping at a breakpoint. Build it with
 set a breakpoint, Longhand says so once the program ends. Stepping past the end
 of `main` goes into the C library, which has no source: the debugger shows its
 machine code. `<F5>` lets the program finish; when the session ends, the window
-goes back to the file it showed when you pressed `<F5>`.
+goes back to the file it showed when you pressed `<F5>`. A debug adapter you set
+up yourself (`dap.adapters.codelldb` and so on) is used as it is, not downloaded.
 
 | Language | Server | Formatter | Debug | Needs (layer ①/③) |
 |:--|:--|:--|:--|:--|
@@ -1189,14 +1190,21 @@ the build system skips what is up to date.
   `bin/`), telling them by their first bytes, so scripts and libraries are left
   out. One is used at once, and the run window's title names it; among several
   you pick one; with none you type its path. The choice holds for this session
-  only: `:Project target` picks again.
-- **A failed build** stays on screen, and nothing runs.
+  only: `:Project target` picks again (also in a Cargo project, for `<F5>`).
+- **Debugging.** In a CMake, Make or Cargo project, `<F5>` (with no session
+  running) builds first, then debugs the same program `<C-F5>` runs (Cargo: the
+  one picked in `target/debug/`). A file on its own, or a launch configuration
+  of your own, is debugged as before: `<F5>` asks for the program. When the
+  program ends, the debugger's panes close and its output stays in a window
+  under the code; `q` there closes it, and so does the next session.
+- **A failed build** stays on screen, and nothing runs or is debugged.
 - **`:Project rebuild`** cleans, then builds (CMake: `--clean-first`).
 - `:Project clean`, `rebuild` and `target` have no key: give them one in
   [`SETTINGS.keys`](#your-own-keys) (`run.clean`, `run.rebuild`, `run.target`)
   if you use them often.
-- `build = false` in `SETTINGS`: no `<F7>` and none of these commands, and
-  `<C-F5>` in a CMake or Make project only builds, as before.
+- `build = false` in `SETTINGS`: no `<F7>` and none of these commands,
+  `<C-F5>` in a CMake or Make project only builds, and `<F5>` neither builds nor
+  keeps the output, as before.
 
 ### When the language server cannot find your code
 
@@ -1327,7 +1335,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
 | `todo` | `true` | `TODO`, `FIXME` and the like stand out in comments; `<leader>st` lists them ([Finding things in the project](#finding-things-in-the-project)) |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
-| `build` | `true` | `<F7>` builds; `<C-F5>` builds a CMake or Make project, then runs it; `:Project clean`, `rebuild`, `target` ([Building and running](#building-and-running)) |
+| `build` | `true` | `<F7>` builds; `<C-F5>` and `<F5>` build a CMake, Make (and for `<F5>`, Cargo) project first; the program's output stays after debugging; `:Project clean`, `rebuild`, `target` ([Building and running](#building-and-running)) |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
 | `ui2` | `false` | Neovim's experimental message UI (removes "Press ENTER" prompts) |

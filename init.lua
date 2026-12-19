@@ -228,7 +228,7 @@ local SETTINGS = {
   yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
   todo            = true,    -- TODO, FIXME, NOTE… stand out in comments; <leader>st lists them
   debug           = true,    -- DAP support; adapters still download on first <F5>
-  build           = true,    -- <F7> builds; <C-F5> builds CMake and Make projects first; :Project clean, rebuild, target
+  build           = true,    -- <F7> builds; <C-F5> and <F5> build the project first; :Project clean, rebuild, target
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
   ui2             = false,   -- Neovim's experimental message UI (no more "Press ENTER")
@@ -492,9 +492,10 @@ local KEYS = {
       doc = "Clean the build with the build system's own command (make clean, cargo clean …)" },
     { "run.rebuild", "n", {}, "Rebuild (clean, then build)", family = "run", when = "build", cmd = "Project rebuild" },
     { "run.target", "n", {}, "Pick the program to run", family = "run", when = "build", cmd = "Project target",
-      doc = "Pick again the program Run starts in a CMake or Make project (kept for this session)" },
+      doc = "Pick again the program Run and Debug start in a CMake, Make or Cargo project (kept for this session)" },
     { "debug.continue", "n", "<F5>", "Debug: continue / start", family = "run", readme = true, scope = "plugin",
-      when = "debug", doc = "Debug: start or continue (fetches the adapter on first use)" },
+      when = "debug",
+      doc = "Debug: start or continue (fetches the adapter on first use); in a CMake, Make or Cargo project, builds first" },
     { "debug.stop", "n", { "<S-F5>", "<F17>", "<leader>dt" }, "Debug: stop", family = "run", readme = true,
       scope = "plugin", when = "debug" },
     { "debug.breakpoint", "n", { "<F9>", "<leader>db" }, "Debug: toggle breakpoint", family = "run", readme = true,
@@ -5161,8 +5162,8 @@ package.preload["longhand.run"] = function()
   -- :Project target: choose again which program <C-F5> runs.
   local function target()
     local root, m = project()
-    if not (root and m.out and not m.run) then
-      return notify("Nothing to pick: " .. (root and m[1] .. " runs the program itself." or "no CMake or Make project here."))
+    if not (root and m.out) then
+      return notify("Nothing to pick: " .. (root and m[1] .. " runs the program itself." or "no CMake, Make or Cargo project here."))
     end
     pick(root, m, function(rel) notify("Program: " .. rel) end, true)
   end
@@ -5173,26 +5174,29 @@ package.preload["longhand.run"] = function()
   if SETTINGS.build then Keys.bind("run.build", function() build() end) end
 
   -- Debug adapters, fetched on the first <F5> in a language that has one.
+  -- adapter: its name in dap.adapters. OWN: Longhand's C, C++ and Rust launch,
+  -- which <F5> fills in itself for a CMake, Make or Cargo project.
+  local OWN = {}
   local DAP = {
     codelldb = {
-      mason = "codelldb",
+      mason = "codelldb", adapter = "codelldb",
       setup = function(dap)
         dap.adapters.codelldb = {
           type = "server", port = "${port}",
           executable = { command = vim.fn.exepath("codelldb"), args = { "--port", "${port}" }, detached = not IS_WIN },
         }
-        local launch = {
+        OWN[1] = {
           name = "Launch executable", type = "codelldb", request = "launch",
           program = function() return vim.fn.input("Executable: ", vim.fn.getcwd() .. "/", "file") end,
           cwd = "${workspaceFolder}", stopOnEntry = false,
         }
         for _, ft in ipairs({ "c", "cpp", "rust" }) do
-          dap.configurations[ft] = dap.configurations[ft] or { launch }
+          dap.configurations[ft] = dap.configurations[ft] or OWN
         end
       end,
     },
     debugpy = {
-      mason = "debugpy", needs = Languages.PY,
+      mason = "debugpy", adapter = "python", needs = Languages.PY,
       setup = function(dap)
         dap.adapters.python = { type = "executable", command = vim.fn.exepath("debugpy-adapter") }
         dap.configurations.python = dap.configurations.python or { {
@@ -5207,7 +5211,7 @@ package.preload["longhand.run"] = function()
       end,
     },
     delve = {
-      mason = "delve", needs = Languages.GO,
+      mason = "delve", adapter = "delve", needs = Languages.GO,
       setup = function(dap)
         dap.adapters.delve = {
           type = "server", port = "${port}",
@@ -5249,8 +5253,28 @@ package.preload["longhand.run"] = function()
       dap_state.home = {}
       for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do dap_state.home[win] = vim.api.nvim_win_get_buf(win) end
     end
-    if dap.session() or not id or dap_ready[id] then return dap.continue() end
+    -- No session yet, in a CMake, Make or Cargo project, with Longhand's launch:
+    -- build first, then debug the program you pick (the same one <C-F5> runs).
+    local function start()
+      local root, m = project()
+      if dap.session() or not (SETTINGS.build and root and m.out and dap.configurations[ft] == OWN) then
+        return dap.continue()
+      end
+      build(function()
+        pick(root, m, function(rel)
+          dap.run(vim.tbl_extend("force", OWN[1], { name = "Debug " .. rel, program = full(root, rel), cwd = root }))
+        end)
+      end)
+    end
+    if dap.session() or not id or dap_ready[id] then return start() end
     local spec = DAP[id]
+    -- An adapter you set up yourself stays: add only the configurations.
+    local yours = dap.adapters[spec.adapter]
+    if yours then
+      spec.setup(dap)
+      dap.adapters[spec.adapter], dap_ready[id] = yours, true
+      return start()
+    end
     notify("Fetching the " .. id .. " debug adapter… (first use only)")
     Provision.ensure_runtime(spec.needs, function(ok, why)
       if not ok then return notify("Debugging needs more: " .. why, vim.log.levels.WARN) end
@@ -5259,7 +5283,7 @@ package.preload["longhand.run"] = function()
           if not installed then return notify("Debug adapter: " .. tostring(err), vim.log.levels.ERROR) end
           spec.setup(dap)
           dap_ready[id] = true
-          dap.continue()
+          start()
         end)
       end)
     end)
@@ -6532,13 +6556,39 @@ package.preload["longhand.plugins"] = function()
         -- never come: the last session ending (on_session with no new one) does
         -- the same. That can be told from the adapter's exit callback, a fast
         -- event where windows cannot be touched, so both wait for the next tick.
+        -- SETTINGS.build: the program's output stays when the panes close (the
+        -- variables and the stack mean nothing once it has ended), in a window
+        -- of Longhand's own under the code; q there closes it, the next session too.
+        local kept
+        local function unkeep()
+          if kept and vim.api.nvim_win_is_valid(kept.win) then vim.api.nvim_win_close(kept.win, true) end
+          if kept then pcall(vim.keymap.del, "n", "q", { buf = kept.buf }) end
+          kept = nil
+        end
+        local function keep_console()
+          local buf = require("dapui").elements.console.buffer()
+          if vim.bo[buf].buftype ~= "terminal" or #vim.fn.win_findbuf(buf) == 0 then return end
+          vim.schedule(function()   -- after dapui.close(): the window is a new one
+            if not vim.api.nvim_buf_is_valid(buf) then return end
+            kept = { buf = buf, win = vim.api.nvim_open_win(buf, false, { split = "below", win = -1, height = 10 }) }
+            Keymaps.map("n", "q", unkeep, { buf = buf, nowait = true, desc = "Close the program's output" })
+          end)
+        end
+        local kept_for   -- terminated and exited both come: keep it once
         local function finish(session)
           vim.schedule(function()
+            if SETTINGS.build and kept_for ~= session.id then
+              kept_for = session.id
+              keep_console()
+            end
             dapui.close()
             Run.dap_end(session)
           end)
         end
-        dap.listeners.after.event_initialized.longhand = function() dapui.open() end
+        dap.listeners.after.event_initialized.longhand = function()
+          unkeep()
+          dapui.open()
+        end
         dap.listeners.before.event_terminated.longhand = finish
         dap.listeners.before.event_exited.longhand = finish
         dap.listeners.on_session.longhand = function(old, new)

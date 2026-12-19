@@ -269,7 +269,7 @@ change until `:Longhand pin`.
 | `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
 | `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
-| `build` | `true` | `<F7>` builds; `<C-F5>` builds CMake and Make projects first; `:Project clean`, `rebuild`, `target` ([details](docs/reference.md#building-and-running)) |
+| `build` | `true` | `<F7>` builds; `<C-F5>` and `<F5>` build the project first; `:Project clean`, `rebuild`, `target` ([details](docs/reference.md#building-and-running)) |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
