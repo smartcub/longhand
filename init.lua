@@ -5103,8 +5103,16 @@ package.preload["longhand.run"] = function()
     vim.cmd("silent! wall")
     run_in_terminal(CD .. q(root) .. " && " .. cmd, "Build: " .. m[1], then_ and function(code)
       if code == 0 then
+        -- Close the build, and go on once Neovim has left Terminal mode for it:
+        -- a window opened sooner stays in Normal mode, where only q closes it.
+        local go = function() vim.schedule(function() then_(root, m) end) end
+        local inside = vim.api.nvim_get_mode().mode == "t" and runner and runner.window == vim.api.nvim_get_current_win()
         if runner then pcall(function() runner:shutdown() end) end
-        then_(root, m)
+        if inside then
+          vim.api.nvim_create_autocmd("ModeChanged", { pattern = "t:*", once = true, callback = go })
+        else
+          go()
+        end
       end
     end)
   end
