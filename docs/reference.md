@@ -1062,6 +1062,7 @@ then its arguments (generations, languages, directories).
 
 | Command | Purpose |
 |:--|:--|
+| `:Longhand keymap <scheme>` | Use a keymap scheme: `owner/repo/name`, a file, or `default` ([Keymap schemes](#keymap-schemes)) |
 | `:Longhand doctor` | Generation state and history; what is installed, where it came from (system / Mason / sandbox), and what is missing — with the command to fix it |
 | `:Longhand install [lang… \| all]` | Provision languages now (no argument: the current buffer's language) |
 | `:Longhand prewarm [dir]` | Scan a directory and provision every language found in it |
@@ -1344,6 +1345,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `agent_cmd` | `""` | The command `<leader>aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
+| `keymap` | `true` | `:Longhand keymap`: a keymap scheme between Longhand's keys and yours ([below](#keymap-schemes)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comments ([below](#your-own-snippets-and-doc-comments)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
@@ -1377,6 +1379,48 @@ same mode and place (only one of them could work). Such mistakes in
 together once Neovim has started, and wait for `Enter`; `:Longhand doctor`
 lists your keys and these warnings. Write your keys here rather than editing
 `KEYS`: they then stay as they are through `:Longhand update`.
+
+### Keymap schemes
+
+A keymap scheme changes many keys at once, for instance to those of another
+editor. It sits between Longhand's keys and yours: Longhand's keys, then the
+scheme's, then `keys` in `SETTINGS`, each replacing the one before for the
+actions it names.
+
+| Command | What it does |
+|:--|:--|
+| `:Longhand keymap smartcub/longhand-keymaps/vscode` | The file `vscode.json` in that GitHub repository (`owner/repo/name`) |
+| `:Longhand keymap ~/my-keys.json` | A scheme file of your own |
+| `:Longhand keymap default` | No scheme: Longhand's own keys again |
+
+The scheme is written into `init.lua` (the `@@KEYMAP` block, below `KEYS`)
+and takes effect when Neovim starts again; `:Longhand doctor` names it. A
+scheme is JSON, with `//` and `/* */` comments allowed, as in VS Code's
+`keybindings.json`; its `keys` work as `keys` in `SETTINGS` do:
+
+```jsonc
+{
+  "format": 1,
+  "name": "VS Code",
+  "keys": {
+    "code.definitions": ["grd", "<F12>"],   // two keys
+    "edit.undo_tree": false                 // no key
+  }
+}
+```
+
+JSON is data only, so nothing in a scheme can run, and what goes into
+`init.lua` is Longhand's own copy of the entries that passed. An action
+Longhand does not have, or a value that is not a key, is named and left out.
+[smartcub/longhand-keymaps](https://github.com/smartcub/longhand-keymaps)
+has `longhand.json`, every action with Longhand's keys (a starting point for a
+scheme of your own), and `vscode.json`.
+
+Another editor's keys can only be approached: many of its combinations never
+reach Neovim in a terminal (`Ctrl+Shift+letter`, `Cmd`, and `Ctrl+S` where
+flow control takes it), and some keys Longhand gets from Neovim itself
+(`grn`, `gcc`, `]d`) are not actions a scheme can move. `keymap = false` in
+`SETTINGS`: no `:Longhand keymap`, and a scheme in `init.lua` is left alone.
 
 ### Your own snippets and doc comments
 

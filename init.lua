@@ -228,6 +228,7 @@ local SETTINGS = {
   yank_history    = true,    -- p remembers what you yanked: [y / ]y after p, <leader>p to pick
   todo            = true,    -- TODO, FIXME, NOTE… stand out in comments; <leader>st lists them
   debug           = true,    -- DAP support; adapters still download on first <F5>
+  keymap          = true,    -- :Longhand keymap: a keymap scheme between Longhand's keys and SETTINGS.keys
   build           = true,    -- <F7> builds; <C-F5> and <F5> build the project first; :Project clean, rebuild, target
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -549,6 +550,11 @@ local KEYS = {
   },
 }
 -- @@KEYS END
+
+-- The keymap scheme in use (:Longhand keymap writes it; :Longhand keymap
+-- default empties it): its keys replace those above, and SETTINGS.keys theirs.
+-- @@KEYMAP BEGIN
+-- @@KEYMAP END
 
 -- ============================================================================
 -- 2. Platform
@@ -2954,12 +2960,15 @@ package.preload["longhand.keys"] = function()
     return true
   end
 
-  -- An action's keys after SETTINGS.keys: not named there keeps the row's;
-  -- false leaves it without a key; a key or a list of keys replaces them. A
-  -- value that is none of these keeps the row's (and is reported below).
+  -- An action's keys after the keymap scheme and SETTINGS.keys: not named in
+  -- either keeps the row's; false leaves it without a key; a key or a list of
+  -- keys replaces them. A value that is none of these keeps the row's (and is
+  -- reported below).
+  local SCHEME = SETTINGS.keymap and KEYS.scheme and KEYS.scheme.keys or {}
   local function keys_of(id)
     local a = assert(ACTION[id], "no key action " .. id)
     local mine = SETTINGS.keys[id]
+    if mine == nil then mine = SCHEME[id] end
     if mine == nil or not valid_keys(mine) then return as_list(a[3]) end
     if mine == false then return {} end
     return as_list(mine)
@@ -3045,7 +3054,7 @@ package.preload["longhand.keys"] = function()
     end
     for _, p in ipairs(KEY_PROBLEMS) do Platform.settings_problem(p) end
   end
-  return { ACTION = ACTION, KEY_PROBLEMS = KEY_PROBLEMS, as_list = as_list, bind = bind, blink_keys = blink_keys, keys_of = keys_of, keytext = keytext, lazy_keys = lazy_keys, typed = typed }
+  return { ACTION = ACTION, KEY_PROBLEMS = KEY_PROBLEMS, as_list = as_list, valid_keys = valid_keys, bind = bind, blink_keys = blink_keys, keys_of = keys_of, keytext = keytext, lazy_keys = lazy_keys, typed = typed }
 end
 local Keys = require("longhand.keys")
 
@@ -6953,6 +6962,67 @@ package.preload["longhand.commands"] = function()
     complete = function() return vim.list_extend({ "all" }, vim.tbl_keys(Languages.LANGS)) end,
   })
 
+  -- :Longhand keymap <scheme> — a keymap scheme: a file, owner/repo/name (the
+  -- file name.json in that GitHub repository), or default for none. A scheme
+  -- is JSON, comments allowed: { "format": 1, "name": …, "keys": { "<action
+  -- id>": keys } }. JSON is data only, so nothing in it can run; what goes
+  -- into the @@KEYMAP block is Longhand's own rendering of what passed.
+  local function keymap(src)
+    local function write(body)
+      Source.edit_init(function(t)
+        return (Source.replace(t, "KEYMAP", body):gsub("(%-%- @@KEYMAP BEGIN\n)\n", "%1", 1))
+      end)
+    end
+    if src == "default" then
+      write("")
+      return notify("Keymap scheme removed: Longhand's own keys from the next start of Neovim.")
+    end
+    local text, source
+    local path = vim.fs.normalize(vim.fn.fnamemodify(vim.fn.expand(src), ":p"))
+    if uv.fs_stat(path) then
+      text, source = Fs.read_file(path), path
+    else
+      local owner, repo, name = src:match("^([%w_.-]+)/([%w_.-]+)/([%w_.-]+)$")
+      if not owner then
+        return notify("No such file, nor owner/repo/name: " .. src, vim.log.levels.WARN)
+      end
+      local dir = uv.fs_mkdtemp(joinpath(uv.os_tmpdir(), "longhand-keymap-XXXXXX"))
+      local r = Proc.run({ "git", "clone", "--depth", "1", "--quiet",
+        ("%s/%s/%s"):format(SETTINGS.github, owner, repo), dir })
+      text = r.code == 0 and Fs.read_file(joinpath(dir, name .. ".json")) or nil
+      Fs.rm(dir)
+      if not text then
+        return notify(r.code == 0 and ("%s/%s has no %s.json"):format(owner, repo, name)
+          or ("Could not fetch %s/%s: %s"):format(owner, repo, vim.trim(r.stderr or "")), vim.log.levels.WARN)
+      end
+      source = src
+    end
+    local ok, scheme = pcall(vim.json.decode, text, { skip_comments = true })
+    if not (ok and type(scheme) == "table" and scheme.format == 1 and type(scheme.keys) == "table") then
+      return notify(('%s is not a keymap scheme ({ "format": 1, "keys": { … } })%s'):format(source,
+        ok and "" or (": " .. tostring(scheme))), vim.log.levels.WARN)
+    end
+    local keys, n, wrong = {}, 0, {}
+    for id, v in pairs(scheme.keys) do
+      if type(id) ~= "string" or not Keys.ACTION[id] then
+        wrong[#wrong + 1] = ("  not an action of Longhand, left out: %s"):format(tostring(id))
+      elseif not Keys.valid_keys(v) then
+        wrong[#wrong + 1] = ("  %s: a key, a list of keys, or false — left out"):format(id)
+      else
+        keys[id], n = v, n + 1
+      end
+    end
+    table.sort(wrong)
+    local name = type(scheme.name) == "string" and scheme.name or source
+    write("KEYS.scheme = " .. vim.inspect({ name = name, source = source, keys = keys }))
+    notify(table.concat(vim.list_extend({ ("Keymap scheme %s (%d keys) is in init.lua: restart Neovim to use it.")
+      :format(name, n) }, wrong), "\n"), #wrong > 0 and vim.log.levels.WARN or nil)
+  end
+  if SETTINGS.keymap then
+    sub("keymap", function(cmd) keymap(cmd.args) end,
+      { nargs = 1, complete = "file", usage = "<file | owner/repo/name | default>", desc = "Use a keymap scheme" })
+  end
+
   -- :Project build / clean / rebuild / target — what <F7> and its kin do
   -- (section 11). They work on your project, not on Longhand, so they are a
   -- command of their own.
@@ -7571,6 +7641,10 @@ package.preload["longhand.commands"] = function()
       end
       add(("  focus      %s"):format(focus == "on" and "focus events ✓"
         or ("✗ add `set -g focus-events on` to ~/.tmux.conf (to refresh %s on return)"):format(Keys.keytext("git.review"))))
+      add("")
+    end
+    if SETTINGS.keymap and KEYS.scheme then
+      add(("Keymap scheme   %s   (%s)"):format(KEYS.scheme.name, KEYS.scheme.source))
       add("")
     end
     -- Your keys (SETTINGS.keys) and what is wrong with them; shown only when

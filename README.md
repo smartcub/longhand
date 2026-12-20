@@ -274,6 +274,7 @@ change until `:Longhand pin`.
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
+| `keymap` | `true` | `:Longhand keymap smartcub/longhand-keymaps/vscode`: another set of keys at once ([how](docs/reference.md#keymap-schemes)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
