@@ -6580,6 +6580,14 @@ package.preload["longhand.plugins"] = function()
           vim.schedule(function()   -- after dapui.close(): the window is a new one
             if not vim.api.nvim_buf_is_valid(buf) then return end
             kept = { buf = buf, win = vim.api.nvim_open_win(buf, false, { split = "below", win = -1, height = 10 }) }
+            -- A terminal keeps the rows of its tallest window once its program has
+            -- ended, so the output can sit above rows left blank: end the view on its
+            -- last line with text, or with the exit line Neovim puts in an extmark.
+            vim.api.nvim_win_call(kept.win, function()
+              local mark = vim.api.nvim_buf_get_extmarks(buf, -1, -1, 0, { limit = 1 })[1]
+              local last = math.max(vim.fn.prevnonblank("$"), mark and mark[2] + 1 or 0, 1)
+              vim.fn.winrestview({ lnum = last, topline = math.max(1, last - vim.api.nvim_win_get_height(0) + 1) })
+            end)
             Keymaps.map("n", "q", unkeep, { buf = buf, nowait = true, desc = "Close the program's output" })
           end)
         end
