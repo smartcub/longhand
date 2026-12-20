@@ -301,6 +301,7 @@ Start with `:Longhand doctor`.
 | Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
 | `E325: ATTENTION` when opening a file | Unsaved changes in its swap file: `R` recovers them, `D` drops them ([details](docs/reference.md#e325-attention-when-opening-a-file)) |
 | Copy over SSH does not reach your laptop | Your terminal needs OSC 52, and tmux `set-clipboard` ([Terminal and tmux](#terminal-and-tmux)) |
+| Over SSH, **Paste** in the right-click menu brings back old text | Paste what you copied on your laptop with the terminal's paste: `Ctrl+Shift+V`, or right-click, then `Esc` ([Clipboard](docs/reference.md#clipboard)) |
 
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
 

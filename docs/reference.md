@@ -754,17 +754,29 @@ the logo is left out when it does not fit.
 Locally, `unnamedplus` uses the system clipboard. **Over SSH**, and on a
 Linux machine without a clipboard tool (for example after `sudo -i` or `su` on
 a server), copying uses **OSC 52**, which places the text on the clipboard of
-the computer your terminal runs on; pasting uses an internal cache. The
-terminal must support OSC 52, and tmux must let it through
-(`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
-terminal's own selection.
+the computer your terminal runs on. The terminal must support OSC 52, and tmux
+must let it through (`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while
+dragging to use the terminal's own selection.
+
+Nvim cannot read that clipboard (few terminals let a program read it), so
+there are two ways to paste:
+
+| To paste | Use |
+|:--|:--|
+| What you copied on your computer | The terminal's paste (`Ctrl+Shift+V` in most terminals), or a right-click where the terminal pastes on it |
+| What you last yanked or deleted in Nvim | `p` / `P`, or **Paste** in Nvim's right-click menu |
+
+Where the terminal pastes on a right-click, Nvim's menu opens as well: close
+it with `Esc`. Its **Paste** would add the text last yanked or deleted in
+Nvim (`dd` counts too).
 
 **Yank history.** Everything you yank or delete is kept, across sessions.
 Right after `p` (or `P`), `[y` puts the yank before it in its place, again
 for older ones, and `]y` goes back to newer; one `u` undoes the whole paste.
 `<leader>p` lists the history, newest first, to pick one and paste it after
-the cursor. Text copied in another program joins the history when you come
-back to Nvim (where the terminal reports focus; in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
+the cursor. Where Nvim can read the clipboard (not over SSH), text copied in
+another program joins the history when you come back to Nvim, if the terminal
+reports focus (in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
 
 ---
 
