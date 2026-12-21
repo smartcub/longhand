@@ -1569,6 +1569,7 @@ Start with **`:Longhand doctor`**. Then:
 | In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
 | `E325: ATTENTION` when opening a file | Its swap file holds unsaved changes, or its Nvim is on another host ([E325 ATTENTION](#e325-attention-when-opening-a-file)) |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
+| At start: `N plugin(s) differ from the LOCK: run :Longhand sync` | An update, rollback or switch made by a release before 2.0.0 could not bring the plugins to the LOCK when it also changed Neovim. `:Longhand sync` does; then `:Longhand pin` |
 | Over SSH, **Paste** in the right-click menu brings back old text | It pastes what you last yanked or deleted in Nvim. Paste what you copied on your computer with the terminal's paste ([Clipboard](#clipboard)) |
 | After `<F5>` debugs a program to its end, its output ends with `Error: Error("EOF while parsing a value", …)` and `[Process exited 1]` | The program ended normally: with codelldb, nvim-dap ends the session too early ([nvim-dap#1615](https://github.com/mfussenegger/nvim-dap/issues/1615)). `<C-F5>`, and stopping with `<S-F5>`, are not affected |
 

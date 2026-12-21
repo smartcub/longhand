@@ -127,7 +127,8 @@
 -- Older ones get a bare editor (interactive) or exit code 1 (script mode).
 -- When Longhand's own Neovim is installed here, an older `nvim` came first
 -- on PATH: name both, and give the command that runs ours by its full path
--- (in script mode the same command line, so `uninstall` always works).
+-- (in script mode the same command line, so `uninstall` always works); when
+-- ours is the old one, give the command that installs from this file.
 -- This part runs in old Neovims, so it uses only long-standing functions.
 do
   local script = type(_G.arg) == "table" and _G.arg[0] ~= nil
@@ -138,7 +139,15 @@ do
       or ((os.getenv("HOME") or "") .. "/.local/bin/nvim")
     local found = ("found %s at %s"):format(tostring(vim.version()), vim.v.progpath)
     local msg
-    if vim.fn.executable(ours) == 1 then
+    local real = (vim.uv or vim.loop).fs_realpath   -- follows links and Windows junctions
+    if not script and vim.fn.executable(ours) == 1 and real(ours) == real(vim.v.progpath) then
+      -- Longhand's own Neovim is the old one: this init.lua came from a newer
+      -- release. Installing from it in script mode (which runs on this Neovim)
+      -- brings the Neovim its LOCK names.
+      msg = ("Longhand needs Neovim %s or newer; Longhand's own is older (%s).\n"
+        .. "To install the Neovim this init.lua needs, run in a terminal:\n  %s -l %s install\n")
+        :format(needs, found, ours, vim.env.MYVIMRC or "init.lua")
+    elseif vim.fn.executable(ours) == 1 then
       if script then
         local cmd = { ours, "-l", _G.arg[0] }
         for i = 1, #_G.arg do cmd[#cmd + 1] = _G.arg[i] end
@@ -152,7 +161,7 @@ do
       msg = ("Longhand needs Neovim %s or newer (%s). See README.md."):format(needs, found)
     end
     if script then io.stderr:write(msg, "\n"); os.exit(1) end
-    vim.api.nvim_echo({ { msg .. " Loading a bare editor instead.", "ErrorMsg" } }, true, {})
+    vim.api.nvim_echo({ { msg .. (msg:sub(-1) == "\n" and "" or " ") .. "Loading a bare editor instead.", "ErrorMsg" } }, true, {})
     return
   end
 end
@@ -957,23 +966,37 @@ do
 
   -- Processes ---------------------------------------------------------------------
   -- The full environment plus a few overrides, as uv.spawn wants it.
-  local function env_with(extra)
-    -- environ() returns this process's environment as a { NAME = value } table.
-    local env = vim.fn.environ()
-    for k, v in pairs(extra or {}) do env[k] = v end
+  local function env_list(env)
     local list = {}
     for k, v in pairs(env) do list[#list + 1] = k .. "=" .. v end
     return list
   end
+  local function env_with(extra)
+    -- environ() returns this process's environment as a { NAME = value } table.
+    local env = vim.fn.environ()
+    for k, v in pairs(extra or {}) do env[k] = v end
+    return env_list(env)
+  end
+  -- A Neovim exports VIMRUNTIME and VIM, the places of its runtime files, to
+  -- the programs it starts, and a Neovim finds its runtime from either.
+  -- Longhand's own Neovim, started from one of another release (the installer
+  -- on an older one, the editor after a switch), would load that release's
+  -- runtime and fail: it gets this environment without them.
+  function LC.nvim_env()
+    local env = vim.fn.environ()
+    env.VIMRUNTIME, env.VIM = nil, nil
+    return env
+  end
   -- Run a program on this terminal (it can prompt, sudo can ask for a
-  -- password) and wait for it. Returns the exit code.
-  local function run_tty(cmd, args, extra_env)
+  -- password) and wait for it, with the environment `env` (a list of
+  -- "NAME=value"; nil: this one). Returns the exit code.
+  local function run_tty(cmd, args, env)
     local done, code = false, -1
     -- uv.spawn starts the program directly. stdio = { 0, 1, 2 } hands it
     -- our own stdin/stdout/stderr, i.e. the terminal (vim.system would capture
     -- them). The callback receives the exit code; vim.wait turns the event
     -- loop until it has arrived.
-    local handle = uv.spawn(cmd, { args = args, stdio = { 0, 1, 2 }, env = extra_env and env_with(extra_env) or nil },
+    local handle = uv.spawn(cmd, { args = args, stdio = { 0, 1, 2 }, env = env },
       function(c) code, done = c, true end)
     if not handle then return -1 end
     LC.child = handle   -- an install's undo stops it first (see "Cancel and undo")
@@ -989,9 +1012,9 @@ do
   -- session of its own (Unix) or no console (Windows), so the terminal's
   -- Ctrl+C does not reach it; its output is dropped, as it may have no
   -- terminal to write to. For work that must not be cut short (an undo).
-  local function run_shielded(cmd, args, every, label)
+  local function run_shielded(cmd, args, every, label, env)
     local done, code = false, -1
-    local handle = uv.spawn(cmd, { args = args, detached = true }, function(c) code, done = c, true end)
+    local handle = uv.spawn(cmd, { args = args, env = env, detached = true }, function(c) code, done = c, true end)
     if not handle then return -1 end
     local start = uv.now()   -- milliseconds, from the event loop's clock
     local shown = 0
@@ -1583,6 +1606,18 @@ do
   end
 
   -- "pinned", "modified" or "candidate", with the reasons.
+  -- How many plugins are not checked out at the LOCK's commit (or are
+  -- missing, or not in it).
+  function LC.plugins_moved()
+    LC.refresh_lockfile()   -- compare what is declared and checked out, not a stale file
+    local lf, moved = json_read(FILE.lockfile) or {}, 0
+    for name, p in pairs(lf) do
+      if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
+    end
+    for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
+    return moved
+  end
+
   function LC.generation_state()
     local cand = LC.candidate()
     if cand then
@@ -1607,12 +1642,7 @@ do
     if LC.running_tag() ~= LOCK.neovim then
       why[#why + 1] = ("running Neovim %s, the LOCK says %s"):format(LC.running_tag(), LOCK.neovim)
     end
-    LC.refresh_lockfile()   -- compare what is declared and checked out, not a stale file
-    local lf, moved = json_read(FILE.lockfile) or {}, 0
-    for name, p in pairs(lf) do
-      if not LOCK.plugins[name] or LOCK.plugins[name].commit ~= p.commit then moved = moved + 1 end
-    end
-    for name in pairs(LOCK.plugins) do if not lf[name] then moved = moved + 1 end end
+    local moved = LC.plugins_moved()
     if moved > 0 then why[#why + 1] = moved .. " plugin(s) differ from the LOCK" end
     local stale = LC.undeclared_plugins()
     if stale > 0 then why[#why + 1] = stale .. " plugin directory(ies) no longer declared (:Longhand sync removes them)" end
@@ -1660,13 +1690,13 @@ do
     if shielded then
       LC.say("Restoring the previous generation's plugins and parsers. This can take a few")
       LC.say("minutes; please wait. Ctrl+C is ignored until it is done.")
-      if run_shielded(LC.current_exe(), args, 15, "Still restoring …") ~= 0 then
+      if run_shielded(LC.current_exe(), args, 15, "Still restoring …", env_list(LC.nvim_env())) ~= 0 then
         LC.warn("The restore reported problems; start nvim and run :Longhand sync.")
       end
       return
     end
     LC.say("Bringing plugins in line with the LOCK (first time: a few minutes) …")
-    local code = run_tty(LC.current_exe(), args)
+    local code = run_tty(LC.current_exe(), args, env_list(LC.nvim_env()))
     io.write("\n")
     if code ~= 0 then LC.warn("Sync reported problems; start nvim and run :Longhand doctor.") end
   end
@@ -2684,7 +2714,7 @@ do
       if handle then handle:unref() end
       return log
     end
-    os.exit(run_tty(bin, args, env))
+    os.exit(run_tty(bin, args, env_with(env)))
   end
 end
 
@@ -3883,7 +3913,7 @@ package.preload["longhand.provision"] = function()
   -- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
   -- A line it returns (and a log level) is for the user: shown once the window
   -- is closed, since while you are in it "-- TERMINAL --" covers the command line.
-  local function float_term(cmd, title, on_exit)
+  local function float_term(cmd, title, on_exit, job_opts)
     -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"   -- closing the window also frees the buffer
@@ -3915,7 +3945,7 @@ package.preload["longhand.provision"] = function()
     end })
     -- jobstart with term = true runs cmd in a terminal inside the current
     -- buffer (the float), so prompts such as sudo's password work there.
-    vim.fn.jobstart(cmd, {
+    vim.fn.jobstart(cmd, vim.tbl_extend("force", job_opts or {}, {
       term = true,
       on_exit = function(_, code)
         vim.schedule(function()
@@ -3941,7 +3971,7 @@ package.preload["longhand.provision"] = function()
             callback = function() vim.schedule(function() notify(line, level) end) end })
         end)
       end,
-    })
+    }))
     vim.cmd.startinsert()   -- Terminal mode: keys go to the program
   end
 
@@ -4612,11 +4642,25 @@ package.preload["longhand.provision"] = function()
   -- A switch to another Neovim left the parsers to be rebuilt by the new one.
   -- VimEnter fires once start-up is complete (plugins loaded, UI ready);
   -- the work waits a further 800 ms (defer_fn) so the editor appears first.
+  -- After a change of release or of Neovim, the Longhand that made it brought
+  -- the plugins to the new LOCK with :Longhand sync in the new Neovim; an older
+  -- Longhand passed that Neovim its own runtime (see LC.nvim_env) and the sync
+  -- failed. This file's code runs here, so it says so: for a release tried as a
+  -- candidate, or a switch (no candidate, parsers to rebuild). update-unsafe's
+  -- candidate is left out: its plugins are away from the LOCK until the pin.
   vim.api.nvim_create_autocmd("VimEnter", {
     once = true,
     callback = function()
-      if HEADLESS or not LC.pending().parsers then return end
+      if HEADLESS then return end
+      local cand = LC.candidate()
+      local changed = cand and cand.scope == "release" or not cand and LC.pending().parsers
+      if not (changed or LC.pending().parsers) then return end
       vim.defer_fn(function()
+        local moved = changed and LC.plugins_moved() or 0
+        if moved > 0 then   -- the sync also rebuilds the parsers, with the LOCK's nvim-treesitter
+          return notify(("%d plugin(s) differ from the LOCK: run :Longhand sync"):format(moved), vim.log.levels.WARN)
+        end
+        if not LC.pending().parsers then return end
         notify("Rebuilding Tree-sitter parsers for Neovim " .. LC.running_tag() .. " …")
         rebuild_parsers(function(ok, why)
           if ok then LC.clear_pending("parsers"); notify("Parsers rebuilt.")
@@ -7155,8 +7199,10 @@ package.preload["longhand.commands"] = function()
         tidied and " " .. tidied or "",
         aside and "\nYour unpinned init.lua was set aside as " .. vim.fn.fnamemodify(aside, ":~") or "")
     end
-    if HEADLESS then return notify(done(Proc.run(sync).code)) end
-    Provision.float_term(sync, action .. " → " .. name, done)
+    -- The Neovim switched to may be another release than this one: see LC.nvim_env.
+    local env = { env = LC.nvim_env(), clear_env = true }
+    if HEADLESS then return notify(done(Proc.run(sync, env).code)) end
+    Provision.float_term(sync, action .. " → " .. name, done, env)
   end
 
   -- :Longhand update-unsafe [--all | vX.Y.Z] — try upstream's newest as a candidate.
