@@ -113,7 +113,7 @@ version and plugin commits. Each approved state is stored as one.
 
 | Command | What it does |
 |:--|:--|
-| `:Longhand update [vX.Y.Z]` | Try the newest (or the named) release; your own changes to `init.lua` are merged in |
+| `:Longhand update [vX.Y.Z]` | Try the newest release, or pick another in its menu (or name one); your own changes to `init.lua` are merged in |
 | `:Longhand update-unsafe` | Try newer Neovim or plugins from upstream, chosen in a checklist |
 | `:Longhand diff` | What is being tried, against the generation in effect |
 | `:Longhand pin` | Keep it as a new generation |
@@ -286,6 +286,7 @@ change until `:Longhand pin`.
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
 | `keymap` | `true` | `:Longhand keymap smartcub/longhand-keymaps/vscode`: another set of keys at once ([how](docs/reference.md#keymap-schemes)) |
+| `update_menu` | `true` | `:Longhand update` opens a menu of the releases; `false`: straight to the newest ([how](docs/reference.md#generations)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 

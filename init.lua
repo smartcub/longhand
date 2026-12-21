@@ -240,6 +240,7 @@ local SETTINGS = {
   debug           = true,    -- DAP support; adapters still download on first <F5>
   keymap          = true,    -- :Longhand keymap: a keymap scheme between Longhand's keys and SETTINGS.keys
   build           = true,    -- <F7> builds; <C-F5> and <F5> build the project first; :Project clean, rebuild, target
+  update_menu     = true,    -- :Longhand update opens a menu: newest release preselected, Tab lists the others
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
   ui2             = false,   -- Neovim's experimental message UI (no more "Press ENTER")
@@ -1149,21 +1150,47 @@ do
   --     for them; detach = true gives git its own group to kill (Unix).
   --   * no password prompt (GIT_TERMINAL_PROMPT=0), which a missing
   --     repository would otherwise show.
-  local function ls_remote_tags(url)
-    local result
-    local job = vim.system({ "git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15",
+  -- LC.ls_remote starts it and returns at once; on_done(out, err) runs once,
+  -- from libuv (no editor API there: vim.schedule first). The function it
+  -- returns stops it; on_done is then not called.
+  function LC.ls_remote(url, on_done)
+    local finished, job = false, nil
+    local timer = uv.new_timer()
+    local function finish(out, err)
+      if finished then return end
+      finished = true
+      timer:stop(); timer:close()
+      if on_done then on_done(out, err) end
+    end
+    local function kill()
+      if job and not (not IS_WIN and pcall(uv.kill, -job.pid, "sigkill")) then pcall(job.kill, job, "sigkill") end
+    end
+    job = vim.system({ "git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15",
       "ls-remote", "--tags", "--refs", url },
       { text = true, detach = not IS_WIN, env = { GIT_TERMINAL_PROMPT = "0" } },
-      function(r) result = r end)
-    if not vim.wait(20000, function() return result ~= nil end, 50) then
-      if not (not IS_WIN and pcall(uv.kill, -job.pid, "sigkill")) then pcall(job.kill, job, "sigkill") end
-      vim.wait(2000, function() return result ~= nil end, 50)
-      fail(("no answer from %s in 20 s. %s"):format(url, Platform.NET_HINT))
-    end
-    if result.code ~= 0 then
-      fail(("cannot list the tags of %s: %s\n    %s"):format(url, vim.trim(result.stderr or ""), Platform.NET_HINT))
-    end
-    return result.stdout or ""
+      function(r)
+        if r.code == 0 then return finish(r.stdout or "") end
+        finish(nil, ("cannot list the tags of %s: %s\n    %s"):format(url, vim.trim(r.stderr or ""), Platform.NET_HINT))
+      end)
+    timer:start(20000, 0, function()
+      kill(); finish(nil, ("no answer from %s in 20 s. %s"):format(url, Platform.NET_HINT))
+    end)
+    return function() on_done = nil; kill(); finish() end
+  end
+  local function ls_remote_tags(url)
+    local out, err
+    LC.ls_remote(url, function(o, e) out, err = o, e end)
+    vim.wait(25000, function() return out ~= nil or err ~= nil end, 50)
+    if not out then fail(err or ("no answer from " .. url)) end
+    return out
+  end
+
+  -- The vX.Y.Z tags in ls-remote's output, oldest first.
+  function LC.version_tags(out)
+    local tags = {}
+    for tag in out:gmatch("refs/tags/(v%d+%.%d+%.%d+)\n") do tags[#tags + 1] = tag end
+    table.sort(tags, older_tag)
+    return tags
   end
 
   -- Release tags >= 0.13, newest last: the oldest the editor runs on (see the
@@ -2205,12 +2232,7 @@ do
 
   -- Published releases (tags vX.Y.Z of SETTINGS.repo), oldest first.
   local function ide_releases()
-    local tags = {}
-    for tag in ls_remote_tags(SETTINGS.github .. "/" .. SETTINGS.repo):gmatch("refs/tags/(v%d+%.%d+%.%d+)\n") do
-      tags[#tags + 1] = tag
-    end
-    table.sort(tags, older_tag)
-    return tags
+    return LC.version_tags(ls_remote_tags(SETTINGS.github .. "/" .. SETTINGS.repo))
   end
 
   -- The init.lua published as release `tag`; nil and the reason when it
@@ -2274,7 +2296,7 @@ do
 
     local tags = ide_releases()
     if #tags == 0 then fail(SETTINGS.repo .. " has not published a release yet") end
-    LC.say(("Releases: %s   (you have %s)"):format(table.concat(tags, "  "), mine_lk.release or "no release"))
+    LC.say(("Newest release: %s   (you have %s)"):format(tags[#tags], mine_lk.release or "no release"))
     local tag = want or tags[#tags]
     if not vim.tbl_contains(tags, tag) then fail(tag .. " is not a release of " .. SETTINGS.repo) end
     local have = mine_lk.release
@@ -7377,6 +7399,152 @@ package.preload["longhand.commands"] = function()
     complete = function() return { "--all" } end,
   })
 
+  -- The menu of :Longhand update (SETTINGS.update_menu): "Update to: newest ▾".
+  -- It opens at once and never waits. The releases are listed in the
+  -- background (LC.ls_remote) while it shows "newest"; Enter needs no list
+  -- for that, as the update finds the newest itself. Tab, <Down> or a click
+  -- on the line opens the list (newest first); Enter or a click picks one,
+  -- Tab or Esc closes the list. q, a click outside, or moving to another
+  -- window closes the menu at any time (Esc too, once the list is closed),
+  -- back to the window it was opened from, and stops the listing.
+  local function update_menu(start)
+    local api = vim.api
+    local from = api.nvim_get_current_win()
+    local have = LOCK.release and ("v" .. LOCK.release)
+    local tags, err, chosen = nil, nil, nil   -- tags: newest first, once listed
+    local width = math.min(48, vim.o.columns - 4)
+    local row, col = math.max(0, math.floor(vim.o.lines / 3) - 2), math.floor((vim.o.columns - width) / 2)
+    local closed, stop, group, list_win = false, function() end, nil, nil
+
+    local function scratch(lines)
+      local b = api.nvim_create_buf(false, true)
+      vim.bo[b].bufhidden = "wipe"
+      api.nvim_buf_set_lines(b, 0, -1, false, lines)
+      vim.bo[b].modifiable = false
+      return b
+    end
+    local function fill(b, lines)
+      vim.bo[b].modifiable = true
+      api.nvim_buf_set_lines(b, 0, -1, false, lines)
+      vim.bo[b].modifiable = false
+    end
+    local function label(tag)
+      local notes = {}
+      if tags and tag == tags[1] then notes[#notes + 1] = "newest" end
+      if tag == have then notes[#notes + 1] = "you have" end
+      return #notes == 0 and tag or ("%s (%s)"):format(tag, table.concat(notes, ", "))
+    end
+    local function head_line()
+      local shown = chosen or (tags and tags[1])
+      local text = " Update to: " .. (shown and label(shown) or "newest")
+      return text .. (" "):rep(math.max(1, width - vim.fn.strdisplaywidth(text) - 2)) .. "▾"
+    end
+    local function list_lines()
+      if not tags then return { " " .. (err and err:match("^[^\n]*") or "Looking for releases …") } end
+      local lines = {}
+      for i, tag in ipairs(tags) do lines[i] = " " .. label(tag) end
+      return lines
+    end
+
+    local head_buf = scratch({ head_line() })
+    local head = api.nvim_open_win(head_buf, true, {
+      relative = "editor", row = row, col = col, width = width, height = 1, style = "minimal",
+      border = "rounded", title = " Longhand update ", title_pos = "center",
+      footer = " Enter: update · Tab: releases · Esc: cancel ", footer_pos = "center",
+    })
+
+    local function close()
+      if closed then return end
+      closed = true
+      stop()
+      pcall(api.nvim_del_augroup_by_id, group)
+      if list_win and api.nvim_win_is_valid(list_win) then pcall(api.nvim_win_close, list_win, true) end
+      if api.nvim_win_is_valid(head) then pcall(api.nvim_win_close, head, true) end
+      if api.nvim_win_is_valid(from) then pcall(api.nvim_set_current_win, from) end
+    end
+    local click   -- below: a click on the list or on the line
+    local function list_open() return list_win ~= nil and api.nvim_win_is_valid(list_win) end
+    local function close_list(pick)
+      if not list_open() then return end
+      if pick and tags then chosen = tags[api.nvim_win_get_cursor(list_win)[1]] end
+      api.nvim_set_current_win(head)
+      pcall(api.nvim_win_close, list_win, true)
+      list_win = nil
+      fill(head_buf, { head_line() })
+    end
+    local function show_list()
+      local lines = list_lines()
+      local height = math.max(1, math.min(#lines, 10, vim.o.lines - row - 6))
+      if list_open() then
+        fill(api.nvim_win_get_buf(list_win), lines)
+        api.nvim_win_set_height(list_win, height)
+      else
+        list_win = api.nvim_open_win(scratch(lines), true, {
+          relative = "editor", row = row + 3, col = col, width = width, height = height,
+          style = "minimal", border = "rounded",
+        })
+        -- The line under the cursor in the colours of a menu's selection:
+        -- CursorLine has the float's own background in NeoSolarized.
+        vim.wo[list_win].cursorline = true
+        vim.wo[list_win].winhighlight = "CursorLine:PmenuSel"
+        local function map(lhs, fn) vim.keymap.set("n", lhs, fn, { buf = api.nvim_win_get_buf(list_win), nowait = true }) end
+        map("<CR>", function() close_list(true) end)
+        for _, lhs in ipairs({ "<Tab>", "<Esc>" }) do map(lhs, function() close_list(false) end) end
+        map("q", close)
+        map("<LeftMouse>", click)
+      end
+      local at = tags and vim.fn.index(tags, chosen or tags[1]) + 1 or 1
+      api.nvim_win_set_cursor(list_win, { math.max(1, at), 0 })
+    end
+    -- A click: on a release picks it, on the line opens or closes the list,
+    -- anywhere else closes the menu.
+    function click()
+      local m = vim.fn.getmousepos()
+      if list_open() and m.winid == list_win then
+        if m.line > 0 then api.nvim_win_set_cursor(list_win, { m.line, 0 }) end
+        close_list(m.line > 0)
+      elseif m.winid == head then
+        if list_open() then close_list(false) else show_list() end
+      else
+        close()
+      end
+    end
+
+    local function hmap(lhs, fn) vim.keymap.set("n", lhs, fn, { buf = head_buf, nowait = true }) end
+    hmap("<CR>", function()
+      local tag = chosen
+      close()
+      start(tag or "")
+    end)
+    for _, lhs in ipairs({ "<Tab>", "<Down>" }) do hmap(lhs, show_list) end
+    for _, lhs in ipairs({ "<Esc>", "q" }) do hmap(lhs, close) end
+    hmap("<LeftMouse>", click)
+    group = api.nvim_create_augroup("longhand_update_menu", { clear = true })
+    -- Moving to another window (Ctrl+W, a command) closes the menu. Checked
+    -- after the move: opening the list is a move too, into a window of ours.
+    api.nvim_create_autocmd("WinEnter", { group = group, callback = function()
+      vim.schedule(function()
+        local w = api.nvim_get_current_win()
+        if w ~= head and w ~= list_win then close() end
+      end)
+    end })
+
+    local ok, s = pcall(LC.ls_remote, SETTINGS.github .. "/" .. SETTINGS.repo, function(out, e)
+      vim.schedule(function()
+        if closed then return end
+        if out then
+          tags = vim.fn.reverse(LC.version_tags(out))
+          if #tags == 0 then tags, err = nil, SETTINGS.repo .. " has not published a release yet" end
+        else
+          err = e
+        end
+        fill(head_buf, { head_line() })
+        if list_open() then show_list() end
+      end)
+    end)
+    if ok then stop = s else err = tostring(s) end
+  end
+
   -- :Longhand update [vX.Y.Z] — move to a published release of Longhand (the newest,
   -- or the one named) as a candidate. A release is one init.lua whose Neovim
   -- and plugins were proven together; your own changes to init.lua are
@@ -7389,7 +7557,8 @@ package.preload["longhand.commands"] = function()
   -- undoes everything, and the last lines (an error included) stay until a
   -- key is pressed. The command line gets one line at the end. There is no
   -- <Tab> completion: the list of releases needs the network, and completion
-  -- would freeze the editor while asking for it; the window lists them.
+  -- would freeze the editor while asking for it. Without a release named,
+  -- the menu above comes first (SETTINGS.update_menu) and lists them.
   sub("update", function(cmd)
     local state, why = LC.generation_state()
     if state == "candidate" then
@@ -7399,23 +7568,27 @@ package.preload["longhand.commands"] = function()
       -- to exactly what is running now.
       return notify(("Unpinned changes (%s): :Longhand pin or :Longhand rollback first."):format(table.concat(why, "; ")), vim.log.levels.WARN)
     end
-    local args = { LC.current_exe(), "-l", FILE.init, "update" }
-    if cmd.args ~= "" then args[#args + 1] = cmd.args end
-    local function done(code)
-      local cand = LC.candidate()
-      if code == 0 and cand and cand.scope == "release" then
-        return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
-      elseif code == 0 then
-        return "Longhand update: nothing changed (its window said why)."
+    local function start(version)
+      local args = { LC.current_exe(), "-l", FILE.init, "update" }
+      if version ~= "" then args[#args + 1] = version end
+      local function done(code)
+        local cand = LC.candidate()
+        if code == 0 and cand and cand.scope == "release" then
+          return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
+        elseif code == 0 then
+          return "Longhand update: nothing changed (its window said why)."
+        end
+        return "Longhand update failed: its window said why.", vim.log.levels.WARN
       end
-      return "Longhand update failed: its window said why.", vim.log.levels.WARN
+      if HEADLESS then
+        local r = Proc.run(args, { text = true })
+        io.stdout:write(r.stdout or "", r.stderr or "")
+        return notify(done(r.code))
+      end
+      Provision.float_term(args, "Longhand update", done)
     end
-    if HEADLESS then
-      local r = Proc.run(args, { text = true })
-      io.stdout:write(r.stdout or "", r.stderr or "")
-      return notify(done(r.code))
-    end
-    Provision.float_term(args, "Longhand update", done)
+    if cmd.args == "" and SETTINGS.update_menu and not HEADLESS then return update_menu(start) end
+    start(cmd.args)
   end, { nargs = "?", usage = "[vX.Y.Z]", desc = "Move to a published release of Longhand (newest, or vX.Y.Z) as a candidate" })
 
   -- :Longhand pin — the live state is proven: write it into init.lua and store it.
