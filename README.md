@@ -136,6 +136,9 @@ Press `<leader>` and wait: which-key lists every key. Plugin windows list
 theirs with `g?`.
 
 Keys come in families, one meaning each, so there are fewer to remember.
+Another editor's keys come at once with a keymap scheme:
+`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
+([how](docs/reference.md#keymap-schemes)).
 
 <!-- keys:summary -->
 | Family | Keys |
@@ -164,6 +167,14 @@ mode, the arrow keys move on to the next or previous line at the end of one.
 
 On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
 closes the menu and keeps what you typed.
+
+**Building, running and debugging.** `<F7>` builds the project around the
+current file with its own build system (CMake, Make, Cargo, Go, npm, Maven,
+Gradle); `<C-F5>` runs it, building a CMake or Make project first; `<F5>`
+builds a CMake, Make or Cargo project, then debugs it. `:Project clean`,
+`rebuild` and `target` do the rest. For breakpoints to stop, build for
+debugging yourself (CMake: `-DCMAKE_BUILD_TYPE=Debug`). Details:
+[Building and running](docs/reference.md#building-and-running).
 
 The review, history and graph keys open a tab for the repository of the
 current file; the same key closes it. In the review and history tabs,

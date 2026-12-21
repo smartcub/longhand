@@ -122,7 +122,8 @@
 
 -- Script mode (`nvim -l` sets _G.arg[0] to the script; the editor has an
 -- empty _G.arg) installs and updates, and runs in Neovim 0.12 or newer; the
--- editor needs 0.13. has("nvim-0.13") is 1 when this Neovim is 0.13 or newer.
+-- editor needs 0.13 (LC.release_tags offers no older one). has("nvim-0.13")
+-- is 1 when this Neovim is 0.13 or newer.
 -- Older ones get a bare editor (interactive) or exit code 1 (script mode).
 -- When Longhand's own Neovim is installed here, an older `nvim` came first
 -- on PATH: name both, and give the command that runs ours by its full path
@@ -392,7 +393,7 @@ local KEYS = {
       doc = "Remove trailing whitespace in the selected lines" },
     -- Editing
     { "edit.undo_tree", "n", "<leader>u", "Undo tree", family = "editing", readme = true,
-      doc = "Undo tree (built into Neovim 0.12)" },
+      doc = "Undo tree (built into Neovim)" },
     { "edit.doc_comment", "n", "<leader>ng", "Neogen: document symbol", family = "editing", scope = "plugin",
       doc = "Generate a doc comment for the symbol under the cursor (neogen)" },
     { "edit.file_header", "n", "<leader>nf", "File header", family = "editing", scope = "plugin",
@@ -1142,13 +1143,14 @@ do
     return result.stdout or ""
   end
 
-  -- Release tags >= 0.12, newest last.
+  -- Release tags >= 0.13, newest last: the oldest the editor runs on (see the
+  -- version check at the top), the floor of :Longhand update-unsafe.
   function LC.release_tags()
     local out = ls_remote_tags(SETTINGS.github .. "/neovim/neovim")
     local tags = {}
     for tag in out:gmatch("refs/tags/(v%d+%.%d+%.%d+)\n") do
       local v = parse_tag(tag)
-      if v[1] > 0 or v[2] >= 12 then tags[#tags + 1] = tag end
+      if v[1] > 0 or v[2] >= 13 then tags[#tags + 1] = tag end
     end
     table.sort(tags, older_tag)
     return tags
@@ -6660,7 +6662,7 @@ package.preload["longhand.plugins"] = function()
   -- do it now so parsers installed in earlier sessions are found at once.
   pcall(function() require("nvim-treesitter").setup({}) end)
 
-  -- Undo tree: Neovim 0.12 ships one; no plugin required.
+  -- Undo tree: Neovim ships one (since 0.12); no plugin required.
   Keys.bind("edit.undo_tree", function()
     vim.cmd.packadd("nvim.undotree")
     require("undotree").open()
@@ -7280,7 +7282,15 @@ package.preload["longhand.commands"] = function()
       -- One Neovim release, nothing else.
       local ok, err = pcall(function()
         local tags = release_tags()
-        if not vim.tbl_contains(tags, arg) then LC.fail(arg .. " is not a Neovim release of v0.12.0 or later") end
+        if not vim.tbl_contains(tags, arg) then
+          -- An older Neovim needs an older init.lua too: a release of Longhand made for it.
+          local v = LC.parse_tag(arg)
+          if v and v[1] == 0 and v[2] < 13 then
+            return notify(("Neovim %s needs an older Longhand: :Longhand update vX.Y.Z"):format(arg),
+              vim.log.levels.WARN)
+          end
+          LC.fail(arg .. " is not a Neovim release")
+        end
         local cur, new = LC.parse_tag(LOCK.neovim), LC.parse_tag(arg)
         if cur and (cur[1] ~= new[1] or cur[2] ~= new[2]) and not LC.ask(
           ("The LOCK's plugins were proven on Neovim %s. Switch to %s anyway?\n(:Longhand switch goes back to a proven generation.)")

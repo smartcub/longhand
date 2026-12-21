@@ -345,7 +345,7 @@ and Neovim version. The workflow:
 |:--|:--|
 | `:Longhand update` | Move to the newest **release of Longhand** as a candidate: one `init.lua` whose Neovim and plugins were proven together. Your own changes to `init.lua` are merged in |
 | `:Longhand update v1.2.0` | The same, to that release (`:Longhand update` lists the releases in its window) |
-| `:Longhand update-unsafe` | Try what is newer **upstream**, unproven: choose in a checklist among Neovim and each plugin. `--all` takes everything; `v0.12.5` changes only Neovim (crossing a minor version asks first) |
+| `:Longhand update-unsafe` | Try what is newer **upstream**, unproven: choose in a checklist among Neovim and each plugin. `--all` takes everything; `vX.Y.Z` changes only Neovim (crossing a minor version asks first). A Neovim older than this `init.lua` runs on (0.13) is refused: `:Longhand update vX.Y.Z` goes back to a release made for it |
 | `:Longhand diff` | Show what the live state changes against the generation in effect: release, Neovim, each plugin's commits (with their subjects), edits to `init.lua` |
 | `:Longhand pin` | Approve the live state: write it into the `LOCK` of `init.lua` and store the file as a new generation |
 | `:Longhand rollback` | Drop the candidate or the unpinned changes; return to the generation in effect. An edited `init.lua` is first set aside in `longhand/rejected/` |
@@ -444,7 +444,7 @@ them and wait to see its keys.
 Every key Longhand sets, by family. `(language server)` marks keys that
 exist only in buffers with a language server; the git-change keys exist only
 in files tracked by git. Your own keys replace these through `keys` in
-[Settings](#settings).
+[Settings](#settings), and a [keymap scheme](#keymap-schemes) replaces many at once.
 
 <!-- keys:all -->
 ### Files
@@ -520,7 +520,7 @@ in files tracked by git. Your own keys replace these through `keys` in
 
 | Key | Action |
 |:--|:--|
-| `<leader>u` | Undo tree (built into Neovim 0.12) |
+| `<leader>u` | Undo tree (built into Neovim) |
 | `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
 | `<leader>nf` | File header at the top: `filehdr` in C, C++ and assembly, neogen's elsewhere |
 | `p` (also Visual) | Paste after the cursor (Neovim's `p`, remembered for `[y` / `]y`) |
@@ -1074,7 +1074,6 @@ then its arguments (generations, languages, directories).
 
 | Command | Purpose |
 |:--|:--|
-| `:Longhand keymap <scheme>` | Use a keymap scheme: `owner/repo/name`, a file, or `default` ([Keymap schemes](#keymap-schemes)) |
 | `:Longhand doctor` | Generation state and history; what is installed, where it came from (system / Mason / sandbox), and what is missing — with the command to fix it |
 | `:Longhand install [lang… \| all]` | Provision languages now (no argument: the current buffer's language) |
 | `:Longhand prewarm [dir]` | Scan a directory and provision every language found in it |
@@ -1087,6 +1086,7 @@ then its arguments (generations, languages, directories).
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
 | `:Longhand agent` | Choose the AI agent `<leader>aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
+| `:Longhand keymap <scheme>` | Use a keymap scheme: `owner/repo/name`, a file, or `default` ([Keymap schemes](#keymap-schemes)) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
 | `:DiffOrig` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close); Vim's name for it |
@@ -1569,6 +1569,8 @@ Start with **`:Longhand doctor`**. Then:
 | In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
 | `E325: ATTENTION` when opening a file | Its swap file holds unsaved changes, or its Nvim is on another host ([E325 ATTENTION](#e325-attention-when-opening-a-file)) |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
+| Over SSH, **Paste** in the right-click menu brings back old text | It pastes what you last yanked or deleted in Nvim. Paste what you copied on your computer with the terminal's paste ([Clipboard](#clipboard)) |
+| After `<F5>` debugs a program to its end, its output ends with `Error: Error("EOF while parsing a value", …)` and `[Process exited 1]` | The program ended normally: with codelldb, nvim-dap ends the session too early ([nvim-dap#1615](https://github.com/mfussenegger/nvim-dap/issues/1615)). `<C-F5>`, and stopping with `<S-F5>`, are not affected |
 
 ### E325 ATTENTION when opening a file
 
@@ -1610,7 +1612,7 @@ project root.
 
 | Build system | How to get the list |
 |:--|:--|
-| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<F7>` and `<C-F5>` run the same before building |
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<F7>`, `<C-F5>` and `<F5>` run the same before building |
 | Make | `bear -- make` ([Bear](https://github.com/rizsotto/Bear), from your package manager): it records the compiler calls of a real build |
 | Meson | Written by default in the build directory; link it to the root, or name that directory `build` |
 
