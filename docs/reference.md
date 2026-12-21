@@ -597,7 +597,7 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<F7>` | Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file |
 | no key: `:Project clean` | Clean the build with the build system's own command (make clean, cargo clean …) |
 | no key: `:Project rebuild` | Rebuild (clean, then build) |
-| no key: `:Project target` | Pick again the program Run and Debug start in a CMake, Make or Cargo project (kept for this session) |
+| no key: `:Project target` | Pick again the program Debug starts, and in a CMake or Make project the one Run starts (kept for this session) |
 | `<F5>` | Debug: start or continue (fetches the adapter on first use); in a CMake, Make or Cargo project, builds first |
 | `<S-F5>` `<leader>dt` | Debug: stop |
 | `<F9>` `<leader>db` | Debug: toggle breakpoint |
@@ -1101,7 +1101,7 @@ What works on your project rather than on Longhand is a command of its own,
 |:--|:--|
 | `:Project build` | Build the project, else compile this file (as `<F7>`; [Building and running](#building-and-running)) |
 | `:Project clean` / `rebuild` | Clean the build with the build system's own command; clean, then build |
-| `:Project target` | Pick again the program `<C-F5>` runs and `<F5>` debugs in a CMake, Make or Cargo project |
+| `:Project target` | Pick again the program `<F5>` debugs, and in a CMake or Make project the one `<C-F5>` runs |
 
 From a terminal: `nvim -l init.lua install`, and, with Longhand's own Neovim
 and the installed file (`~/.local/bin/nvim -l ~/.config/nvim/init.lua …`):
@@ -1569,7 +1569,7 @@ Start with **`:Longhand doctor`**. Then:
 | In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
 | `E325: ATTENTION` when opening a file | Its swap file holds unsaved changes, or its Nvim is on another host ([E325 ATTENTION](#e325-attention-when-opening-a-file)) |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
-| At start: `N plugin(s) differ from the LOCK: run :Longhand sync` | An update, rollback or switch made by a release before 2.0.0 could not bring the plugins to the LOCK when it also changed Neovim. `:Longhand sync` does; then `:Longhand pin` |
+| At start: `N plugin(s) differ from the LOCK: run :Longhand sync` | An update, rollback or switch made by a release before 2.0.0 could not bring the plugins to the LOCK when it also changed Neovim. `:Longhand sync` does; after an update, `:Longhand pin` then keeps it |
 | Over SSH, **Paste** in the right-click menu brings back old text | It pastes what you last yanked or deleted in Nvim. Paste what you copied on your computer with the terminal's paste ([Clipboard](#clipboard)) |
 | After `<F5>` debugs a program to its end, its output ends with `Error: Error("EOF while parsing a value", …)` and `[Process exited 1]` | The program ended normally: with codelldb, nvim-dap ends the session too early ([nvim-dap#1615](https://github.com/mfussenegger/nvim-dap/issues/1615)). `<C-F5>`, and stopping with `<S-F5>`, are not affected |
 

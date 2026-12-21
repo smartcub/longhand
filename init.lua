@@ -503,7 +503,7 @@ local KEYS = {
       doc = "Clean the build with the build system's own command (make clean, cargo clean …)" },
     { "run.rebuild", "n", {}, "Rebuild (clean, then build)", family = "run", when = "build", cmd = "Project rebuild" },
     { "run.target", "n", {}, "Pick the program to run", family = "run", when = "build", cmd = "Project target",
-      doc = "Pick again the program Run and Debug start in a CMake, Make or Cargo project (kept for this session)" },
+      doc = "Pick again the program Debug starts, and in a CMake or Make project the one Run starts (kept for this session)" },
     { "debug.continue", "n", "<F5>", "Debug: continue / start", family = "run", readme = true, scope = "plugin",
       when = "debug",
       doc = "Debug: start or continue (fetches the adapter on first use); in a CMake, Make or Cargo project, builds first" },
@@ -1605,7 +1605,6 @@ do
     end
   end
 
-  -- "pinned", "modified" or "candidate", with the reasons.
   -- How many plugins are not checked out at the LOCK's commit (or are
   -- missing, or not in it).
   function LC.plugins_moved()
@@ -1618,6 +1617,7 @@ do
     return moved
   end
 
+  -- "pinned", "modified" or "candidate", with the reasons.
   function LC.generation_state()
     local cand = LC.candidate()
     if cand then
