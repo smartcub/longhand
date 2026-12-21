@@ -136,6 +136,9 @@ Press `<leader>` and wait: which-key lists every key. Plugin windows list
 theirs with `g?`.
 
 Keys come in families, one meaning each, so there are fewer to remember.
+Another editor's keys come at once with a keymap scheme:
+`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
+([how](docs/reference.md#keymap-schemes)).
 
 <!-- keys:summary -->
 | Family | Keys |
@@ -151,7 +154,7 @@ Keys come in families, one meaning each, so there are fewer to remember.
 | Lists | `<leader>xq` Quickfix list (toggle) · `<leader>xl` Location list (toggle) |
 | Toggles | `<leader>tf` Toggle format-on-save |
 | Git | `]c` Next git change · `[c` Previous git change · `<leader>hp` Preview this git change · `<leader>hr` Discard this git change (u restores it) · `<leader>hb` Who changed this line, in which commit · `<leader>gd` Review uncommitted changes (toggle) · `<leader>gD` Review a branch against its base (toggle) · `<leader>gl` Commit history of the repository (toggle) · `<leader>gL` Commit history of this file (toggle) · `<leader>gg` Commit graph (toggle) |
-| Running and debugging | `<C-F5>` `<leader>r` Run (project, else this file) · `<F5>` Debug: continue / start · `<S-F5>` `<leader>dt` Debug: stop · `<F9>` `<leader>db` Debug: toggle breakpoint · `<F10>` Debug: step over · `<F11>` Debug: step into · `<S-F11>` `<leader>do` Debug: step out |
+| Running and debugging | `<C-F5>` `<leader>r` Run (project, else this file) · `<F7>` Build (project, else this file) · `<F5>` Debug: continue / start · `<S-F5>` `<leader>dt` Debug: stop · `<F9>` `<leader>db` Debug: toggle breakpoint · `<F10>` Debug: step over · `<F11>` Debug: step into · `<S-F11>` `<leader>do` Debug: step out |
 | AI agent | `<leader>as` Send this file to the agent · `<leader>as` (Visual) Send the selection to the agent · `<leader>at` Choose the agent (inside tmux: its pane) · `<leader>aa` Agent terminal (toggle) |
 | Sessions | `<leader>qs` Restore session (this directory) · `<leader>ql` Restore last session |
 | Configuration and help | `<leader>le` Edit init.lua · `<leader>lh` Help · `<leader>lk` Keys |
@@ -164,6 +167,14 @@ mode, the arrow keys move on to the next or previous line at the end of one.
 
 On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
 closes the menu and keeps what you typed.
+
+**Building, running and debugging.** `<F7>` builds the project around the
+current file with its own build system (CMake, Make, Cargo, Go, npm, Maven,
+Gradle); `<C-F5>` runs it, building a CMake or Make project first; `<F5>`
+builds a CMake, Make or Cargo project, then debugs it. `:Project clean`,
+`rebuild` and `target` do the rest. For breakpoints to stop, build for
+debugging yourself (CMake: `-DCMAKE_BUILD_TYPE=Debug`). Details:
+[Building and running](docs/reference.md#building-and-running).
 
 The review, history and graph keys open a tab for the repository of the
 current file; the same key closes it. In the review and history tabs,
@@ -212,7 +223,7 @@ Gemini CLI, …); Longhand sends it code and shows what it changed.
   terminal `Esc` goes to the agent; `Ctrl+Q` returns to Normal mode.
 - **Its changes**: files it writes reload within a second. If you have
   unsaved edits in the same file, you are told: `:e!` takes its version, `:w!`
-  keeps yours, `:Longhand compare` shows both to merge (`]c`, `do`, then `:w!`).
+  keeps yours, `:DiffOrig` shows both to merge (`]c`, `do`, then `:w!`).
   `<leader>gd` reviews everything not committed.
 - **Its own worktree**, for a longer task, so it never touches your files:
   `git worktree add ../proj-agent -b agent/task`, start the agent there, review
@@ -246,7 +257,7 @@ Mason.
 Saving formats only where the project has adopted the formatter (a
 `.clang-format`, a Prettier config, `[tool.ruff]`, …); Go and Rust always.
 `<leader>cf` formats at any time. C/C++ needs `compile_commands.json`
-(CMake: `<C-F5>` creates it; Make: `bear -- make`). To add a language, add a row
+(CMake: `<F7>` creates it; Make: `bear -- make`). To add a language, add a row
 to `LANGS` in `init.lua`.
 
 Details: [Languages](docs/reference.md#languages) (what each needs, adding a language,
@@ -269,10 +280,12 @@ change until `:Longhand pin`.
 | `symbol_highlight`, `fold`, `context`, `yank_history`, `todo` | `true` | Highlight the symbol under the cursor; folds by syntax; the enclosing function at the top; a yank history for `p`; `TODO` and `FIXME` in colour, `<leader>st` to list them |
 | `inlay_hints` | `false` | Inlay hints at start (`<leader>th` toggles) |
 | `debug`, `auto_install` | `true` | Debugging; installing tools on first use |
+| `build` | `true` | `<F7>` builds; `<C-F5>` and `<F5>` build the project first; `:Project clean`, `rebuild`, `target` ([details](docs/reference.md#building-and-running)) |
 | `agent_send` | `"location"` | `"code"` sends the selected lines too |
 | `agent_cmd` | `""` | The agent `<leader>aa` runs; empty: choose from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
+| `keymap` | `true` | `:Longhand keymap smartcub/longhand-keymaps/vscode`: another set of keys at once ([how](docs/reference.md#keymap-schemes)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
@@ -299,6 +312,7 @@ Start with `:Longhand doctor`.
 | Grey background in tmux | The first two lines in [Terminal and tmux](#terminal-and-tmux) |
 | `E325: ATTENTION` when opening a file | Unsaved changes in its swap file: `R` recovers them, `D` drops them ([details](docs/reference.md#e325-attention-when-opening-a-file)) |
 | Copy over SSH does not reach your laptop | Your terminal needs OSC 52, and tmux `set-clipboard` ([Terminal and tmux](#terminal-and-tmux)) |
+| Over SSH, **Paste** in the right-click menu brings back old text | Paste what you copied on your laptop with the terminal's paste: `Ctrl+Shift+V`, or right-click, then `Esc` ([Clipboard](docs/reference.md#clipboard)) |
 
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
 

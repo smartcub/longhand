@@ -345,7 +345,7 @@ and Neovim version. The workflow:
 |:--|:--|
 | `:Longhand update` | Move to the newest **release of Longhand** as a candidate: one `init.lua` whose Neovim and plugins were proven together. Your own changes to `init.lua` are merged in |
 | `:Longhand update v1.2.0` | The same, to that release (`:Longhand update` lists the releases in its window) |
-| `:Longhand update-unsafe` | Try what is newer **upstream**, unproven: choose in a checklist among Neovim and each plugin. `--all` takes everything; `v0.12.5` changes only Neovim (crossing a minor version asks first) |
+| `:Longhand update-unsafe` | Try what is newer **upstream**, unproven: choose in a checklist among Neovim and each plugin. `--all` takes everything; `vX.Y.Z` changes only Neovim (crossing a minor version asks first). A Neovim older than this `init.lua` runs on (0.13) is refused: `:Longhand update vX.Y.Z` goes back to a release made for it |
 | `:Longhand diff` | Show what the live state changes against the generation in effect: release, Neovim, each plugin's commits (with their subjects), edits to `init.lua` |
 | `:Longhand pin` | Approve the live state: write it into the `LOCK` of `init.lua` and store the file as a new generation |
 | `:Longhand rollback` | Drop the candidate or the unpinned changes; return to the generation in effect. An edited `init.lua` is first set aside in `longhand/rejected/` |
@@ -444,7 +444,7 @@ them and wait to see its keys.
 Every key Longhand sets, by family. `(language server)` marks keys that
 exist only in buffers with a language server; the git-change keys exist only
 in files tracked by git. Your own keys replace these through `keys` in
-[Settings](#settings).
+[Settings](#settings), and a [keymap scheme](#keymap-schemes) replaces many at once.
 
 <!-- keys:all -->
 ### Files
@@ -520,7 +520,7 @@ in files tracked by git. Your own keys replace these through `keys` in
 
 | Key | Action |
 |:--|:--|
-| `<leader>u` | Undo tree (built into Neovim 0.12) |
+| `<leader>u` | Undo tree (built into Neovim) |
 | `<leader>ng` | Generate a doc comment for the symbol under the cursor (neogen) |
 | `<leader>nf` | File header at the top: `filehdr` in C, C++ and assembly, neogen's elsewhere |
 | `p` (also Visual) | Paste after the cursor (Neovim's `p`, remembered for `[y` / `]y`) |
@@ -593,8 +593,12 @@ in files tracked by git. Your own keys replace these through `keys` in
 
 | Key | Action |
 |:--|:--|
-| `<C-F5>` `<leader>r` | Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file |
-| `<F5>` | Debug: start or continue (fetches the adapter on first use) |
+| `<C-F5>` `<leader>r` | Run without the debugger: the project (Cargo, Go module, CMake, Make, npm, Maven or Gradle), else this file; CMake and Make build first |
+| `<F7>` | Build the project with its build system, which decides what to rebuild; else compile this C, C++ or Rust file |
+| no key: `:Project clean` | Clean the build with the build system's own command (make clean, cargo clean …) |
+| no key: `:Project rebuild` | Rebuild (clean, then build) |
+| no key: `:Project target` | Pick again the program Debug starts, and in a CMake or Make project the one Run starts (kept for this session) |
+| `<F5>` | Debug: start or continue (fetches the adapter on first use); in a CMake, Make or Cargo project, builds first |
 | `<S-F5>` `<leader>dt` | Debug: stop |
 | `<F9>` `<leader>db` | Debug: toggle breakpoint |
 | `<leader>dB` | Debug: conditional breakpoint |
@@ -750,17 +754,29 @@ the logo is left out when it does not fit.
 Locally, `unnamedplus` uses the system clipboard. **Over SSH**, and on a
 Linux machine without a clipboard tool (for example after `sudo -i` or `su` on
 a server), copying uses **OSC 52**, which places the text on the clipboard of
-the computer your terminal runs on; pasting uses an internal cache. The
-terminal must support OSC 52, and tmux must let it through
-(`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while dragging to use the
-terminal's own selection.
+the computer your terminal runs on. The terminal must support OSC 52, and tmux
+must let it through (`set-clipboard`, see [tmux](#tmux)). Hold **Shift** while
+dragging to use the terminal's own selection.
+
+Nvim cannot read that clipboard (few terminals let a program read it), so
+there are two ways to paste:
+
+| To paste | Use |
+|:--|:--|
+| What you copied on your computer | The terminal's paste (`Ctrl+Shift+V` in most terminals), or a right-click where the terminal pastes on it |
+| What you last yanked or deleted in Nvim | `p` / `P`, or **Paste** in Nvim's right-click menu |
+
+Where the terminal pastes on a right-click, Nvim's menu opens as well: close
+it with `Esc`. Its **Paste** would add the text last yanked or deleted in
+Nvim (`dd` counts too).
 
 **Yank history.** Everything you yank or delete is kept, across sessions.
 Right after `p` (or `P`), `[y` puts the yank before it in its place, again
 for older ones, and `]y` goes back to newer; one `u` undoes the whole paste.
 `<leader>p` lists the history, newest first, to pick one and paste it after
-the cursor. Text copied in another program joins the history when you come
-back to Nvim (where the terminal reports focus; in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
+the cursor. Where Nvim can read the clipboard (not over SSH), text copied in
+another program joins the history when you come back to Nvim, if the terminal
+reports focus (in tmux, `focus-events`). `yank_history = false` leaves `p` and `P` as Neovim has them.
 
 ---
 
@@ -981,7 +997,7 @@ To skip the list altogether, set `agent_cmd` to the command (for example
 **Seeing what it changed.** Files the agent writes reload by themselves
 within a second. A file you have unsaved edits in is not touched: a message
 says so, and `:e!` takes the agent's version, `:w!` keeps yours, or
-`:Longhand compare` puts the file as it is on disk (left, read-only) beside
+`:DiffOrig` puts the file as it is on disk (left, read-only) beside
 your buffer (right) to merge by hand: `]c` / `[c` move between differences,
 `do` takes the disk's version of one into your buffer; then `:w!`, and the
 same command closes the comparison. `<leader>gd` shows
@@ -1070,12 +1086,22 @@ then its arguments (generations, languages, directories).
 | `:Longhand export [dir] [--history]` | Export the generation in effect |
 | `:Longhand add <owner/repo \| git URL>` | Declare and install a new plugin ([Plugins](#plugins)); `:Longhand pin` locks it after you have tried it |
 | `:Longhand agent` | Choose the AI agent `<leader>aa` runs outside tmux ([Working with AI agents](#working-with-ai-agents)) |
-| `:Longhand compare` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close) |
+| `:Longhand keymap <scheme>` | Use a keymap scheme: `owner/repo/name`, a file, or `default` ([Keymap schemes](#keymap-schemes)) |
 | `:Longhand sync` | Bring the plugins in line with the `LOCK`, fetch `rg`, `fd` and `fzf`, and rebuild parsers after a Neovim change (run for you after install and switches) |
 | `:Longhand uninstall` | Remove Longhand; keep its state in the trash or delete it |
+| `:DiffOrig` | Compare the buffer with the file on disk, side by side, to merge by hand (again: close); Vim's name for it |
 | `:ColumnGuidesToggle` / `On` / `Off` | Column guides |
 | `:LspInfo` | Alias for `:checkhealth vim.lsp` |
 | `:Mason`, `:Lazy` | Package and plugin managers |
+
+What works on your project rather than on Longhand is a command of its own,
+`:Project`, the same way (`build = false` in `SETTINGS`: no `:Project`):
+
+| Command | Purpose |
+|:--|:--|
+| `:Project build` | Build the project, else compile this file (as `<F7>`; [Building and running](#building-and-running)) |
+| `:Project clean` / `rebuild` | Clean the build with the build system's own command; clean, then build |
+| `:Project target` | Pick again the program `<F5>` debugs, and in a CMake or Make project the one `<C-F5>` runs |
 
 From a terminal: `nvim -l init.lua install`, and, with Longhand's own Neovim
 and the installed file (`~/.local/bin/nvim -l ~/.config/nvim/init.lua …`):
@@ -1121,7 +1147,8 @@ without it runs to its end without stopping at a breakpoint. Build it with
 set a breakpoint, Longhand says so once the program ends. Stepping past the end
 of `main` goes into the C library, which has no source: the debugger shows its
 machine code. `<F5>` lets the program finish; when the session ends, the window
-goes back to the file it showed when you pressed `<F5>`.
+goes back to the file it showed when you pressed `<F5>`. A debug adapter you set
+up yourself (`dap.adapters.codelldb` and so on) is used as it is, not downloaded.
 
 | Language | Server | Formatter | Debug | Needs (layer ①/③) |
 |:--|:--|:--|:--|:--|
@@ -1151,6 +1178,46 @@ goes back to the file it showed when you pressed `<F5>`.
 - **intelephense**'s free tier covers completion, diagnostics and navigation;
   renaming and some refactors need a licence.
 - **basedpyright** runs with `typeCheckingMode = "standard"`.
+
+### Building and running
+
+Longhand calls the project's build system and leaves the rest to it: it never
+changes `CMakeLists.txt`, a `Makefile` or any other project file, and writes
+nothing of its own into the project. What is rebuilt, and how (Debug or
+Release), is the project's business: Longhand runs the build every time, and
+the build system skips what is up to date.
+
+| Project | `<F7>` builds with | `<C-F5>` runs | `:Project clean` |
+|:--|:--|:--|:--|
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build` | builds, then the program you pick | `cmake --build build --target clean` |
+| Make | `make` | builds, then the program you pick | `make clean` |
+| Cargo | `cargo build` | `cargo run` | `cargo clean` |
+| Go module | `go build ./...` | `go run .` | `go clean` |
+| npm | `npm run build` | `npm start` | — |
+| Maven | `mvn -q package` | `mvn -q package` | `mvn -q clean` |
+| Gradle | `./gradlew build` | `./gradlew run` | `./gradlew clean` |
+| A single file | C, C++, Rust: compiled, not run | C, C++, Rust compiled, then run; others run as they are | — |
+
+- **The program to run.** In a CMake or Make project, `<C-F5>` looks for the
+  programs the build made (in `build/`; for Make also the project root and
+  `bin/`), telling them by their first bytes, so scripts and libraries are left
+  out. One is used at once, and the run window's title names it; among several
+  you pick one; with none you type its path. The choice holds for this session
+  only: `:Project target` picks again (also in a Cargo project, for `<F5>`).
+- **Debugging.** In a CMake, Make or Cargo project, `<F5>` (with no session
+  running) builds first, then debugs the same program `<C-F5>` runs (Cargo: the
+  one picked in `target/debug/`). A file on its own, or a launch configuration
+  of your own, is debugged as before: `<F5>` asks for the program. When the
+  program ends, the debugger's panes close and its output stays in a window
+  under the code; `q` there closes it, and so does the next session.
+- **A failed build** stays on screen, and nothing runs or is debugged.
+- **`:Project rebuild`** cleans, then builds (CMake: `--clean-first`).
+- `:Project clean`, `rebuild` and `target` have no key: give them one in
+  [`SETTINGS.keys`](#your-own-keys) (`run.clean`, `run.rebuild`, `run.target`)
+  if you use them often.
+- `build = false` in `SETTINGS`: no `<F7>` and none of these commands,
+  `<C-F5>` in a CMake or Make project only builds, and `<F5>` neither builds nor
+  keeps the output, as before.
 
 ### When the language server cannot find your code
 
@@ -1281,14 +1348,16 @@ The `SETTINGS` table near the top of `init.lua`:
 | `yank_history` | `true` | `p` remembers what you yanked: `[y` / `]y`, `<leader>p` ([Clipboard](#clipboard)). `false`: `p` and `P` are Neovim's own |
 | `todo` | `true` | `TODO`, `FIXME` and the like stand out in comments; `<leader>st` lists them ([Finding things in the project](#finding-things-in-the-project)) |
 | `debug` | `true` | Include debugging; adapters still download only on first `<F5>` |
+| `build` | `true` | `<F7>` builds; `<C-F5>` and `<F5>` build a CMake, Make (and for `<F5>`, Cargo) project first; the program's output stays after debugging; `:Project clean`, `rebuild`, `target` ([Building and running](#building-and-running)) |
 | `auto_install` | `true` | Fetch tooling on first sight of a language |
 | `python_provider` | `false` | Enable only for legacy remote plugins that need pynvim |
-| `ui2` | `false` | Neovim 0.12's experimental message UI (removes "Press ENTER" prompts) |
+| `ui2` | `false` | Neovim's experimental message UI (removes "Press ENTER" prompts) |
 | `agent` | `true` | The `<leader>a` keys for AI agents ([Working with AI agents](#working-with-ai-agents)) |
 | `agent_send` | `"location"` | What `<leader>as` sends: `"location"` (file and lines) or `"code"` (the lines too) |
 | `agent_cmd` | `""` | The command `<leader>aa` runs outside tmux, arguments separated by spaces (e.g. `"codex"`); empty: chosen from a list |
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
+| `keymap` | `true` | `:Longhand keymap`: a keymap scheme between Longhand's keys and yours ([below](#keymap-schemes)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comments ([below](#your-own-snippets-and-doc-comments)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
@@ -1322,6 +1391,48 @@ same mode and place (only one of them could work). Such mistakes in
 together once Neovim has started, and wait for `Enter`; `:Longhand doctor`
 lists your keys and these warnings. Write your keys here rather than editing
 `KEYS`: they then stay as they are through `:Longhand update`.
+
+### Keymap schemes
+
+A keymap scheme changes many keys at once, for instance to those of another
+editor. It sits between Longhand's keys and yours: Longhand's keys, then the
+scheme's, then `keys` in `SETTINGS`, each replacing the one before for the
+actions it names.
+
+| Command | What it does |
+|:--|:--|
+| `:Longhand keymap smartcub/longhand-keymaps/vscode` | The file `vscode.json` in that GitHub repository (`owner/repo/name`) |
+| `:Longhand keymap ~/my-keys.json` | A scheme file of your own |
+| `:Longhand keymap default` | No scheme: Longhand's own keys again |
+
+The scheme is written into `init.lua` (the `@@KEYMAP` block, below `KEYS`)
+and takes effect when Neovim starts again; `:Longhand doctor` names it. A
+scheme is JSON, with `//` and `/* */` comments allowed, as in VS Code's
+`keybindings.json`; its `keys` work as `keys` in `SETTINGS` do:
+
+```jsonc
+{
+  "format": 1,
+  "name": "VS Code",
+  "keys": {
+    "code.definitions": ["grd", "<F12>"],   // two keys
+    "edit.undo_tree": false                 // no key
+  }
+}
+```
+
+JSON is data only, so nothing in a scheme can run, and what goes into
+`init.lua` is Longhand's own copy of the entries that passed. An action
+Longhand does not have, or a value that is not a key, is named and left out.
+[smartcub/longhand-keymaps](https://github.com/smartcub/longhand-keymaps)
+has `longhand.json`, every action with Longhand's keys (a starting point for a
+scheme of your own), and `vscode.json`.
+
+Another editor's keys can only be approached: many of its combinations never
+reach Neovim in a terminal (`Ctrl+Shift+letter`, `Cmd`, and `Ctrl+S` where
+flow control takes it), and some keys Longhand gets from Neovim itself
+(`grn`, `gcc`, `]d`) are not actions a scheme can move. `keymap = false` in
+`SETTINGS`: no `:Longhand keymap`, and a scheme in `init.lua` is left alone.
 
 ### Your own snippets and doc comments
 
@@ -1458,6 +1569,9 @@ Start with **`:Longhand doctor`**. Then:
 | In tmux, the review (`<leader>gd`) does not refresh when you come back from the agent | `focus-events` is off in tmux ([tmux](#tmux)); `R` refreshes by hand |
 | `E325: ATTENTION` when opening a file | Its swap file holds unsaved changes, or its Nvim is on another host ([E325 ATTENTION](#e325-attention-when-opening-a-file)) |
 | Right-click → Copy also pastes text after the cursor | The terminal pastes on right-click, and the paste lands in the file once the menu closes. In Tabby, turn the right click off ([Terminal](#terminal)) |
+| At start: `N plugin(s) differ from the LOCK: run :Longhand sync` | An update, rollback or switch made by a release before 2.0.0 could not bring the plugins to the LOCK when it also changed Neovim. `:Longhand sync` does; after an update, `:Longhand pin` then keeps it |
+| Over SSH, **Paste** in the right-click menu brings back old text | It pastes what you last yanked or deleted in Nvim. Paste what you copied on your computer with the terminal's paste ([Clipboard](#clipboard)) |
+| After `<F5>` debugs a program to its end, its output ends with `Error: Error("EOF while parsing a value", …)` and `[Process exited 1]` | The program ended normally: with codelldb, nvim-dap ends the session too early ([nvim-dap#1615](https://github.com/mfussenegger/nvim-dap/issues/1615)). `<C-F5>`, and stopping with `<S-F5>`, are not affected |
 
 ### E325 ATTENTION when opening a file
 
@@ -1472,7 +1586,7 @@ file that was never saved, whose Nvim died, asks too (`modified: no`, the file
 opened: `:e`, `nvim file`, or Enter in the finder.
 
 - Read `modified:` and whether `(STILL RUNNING)` follows the process ID.
-- Unsaved changes you want: press `R` to recover them, then `:Longhand compare`
+- Unsaved changes you want: press `R` to recover them, then `:DiffOrig`
   to see them against the file on disk; `:w!` keeps them, `:e!` drops them.
   Neovim does not delete the swap file after recovering, so the prompt comes
   back (`:e!` brings it at once): press `D`.
@@ -1499,7 +1613,7 @@ project root.
 
 | Build system | How to get the list |
 |:--|:--|
-| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<C-F5>` runs the same before building |
+| CMake | `cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` in the project root: configures only, takes seconds. `<F7>`, `<C-F5>` and `<F5>` run the same before building |
 | Make | `bear -- make` ([Bear](https://github.com/rizsotto/Bear), from your package manager): it records the compiler calls of a real build |
 | Meson | Written by default in the build directory; link it to the root, or name that directory `build` |
 
