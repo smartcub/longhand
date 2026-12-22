@@ -1316,6 +1316,11 @@ Pinned by the `LOCK`; a new release (`:Longhand update`) brings newer ones.
 | Tools | toggleterm, vim-fugitive, gitsigns, diffview, vim-flog, persistence |
 | Debug | nvim-dap, nvim-dap-ui, nvim-nio |
 
+Longhand's own colours (lines marked with `mm`, the symbol under the cursor,
+TODO and FIXME in comments, the line picked in its menus) are worked out from the
+colour scheme each time it is loaded: its own colours, darker or lighter, so
+they keep its look in a dark or a light background, and stay readable.
+
 ### Adding and removing plugins
 
 Plugins are git repositories, mostly on GitHub (see awesome-neovim or dotfyle.com).
@@ -1556,7 +1561,7 @@ Start with **`:Longhand doctor`**. Then:
 | `nvim` still starts another Neovim after installing | Open a new terminal (or `exec $SHELL -l`). `type -a nvim` lists every `nvim` in `PATH` order; the first must be `~/.local/bin/nvim`. If you declined the startup-file line, add `~/.local/bin` to `PATH` yourself. Windows: a system-wide Neovim comes first on `PATH`; remove it ([What installing changes](#what-installing-changes)) |
 | `install.ps1` "cannot be loaded because running scripts is disabled" | Start it with `powershell -ExecutionPolicy Bypass -File install.ps1` ([Local install](#local-install)) |
 | An install printed `Nvim: Caught deadly signal 'SIGINT'` | Expected after Ctrl+C; the install was reverted ([Cancelling](#cancelling)) |
-| `curl: (35) … SSL_ERROR_SYSCALL in connection to github.com:443`, "Operation too slow", or "no answer from github.com" | GitHub cannot be reached from this network ([Network access](#network-access)) |
+| `curl: (35) … SSL_ERROR_SYSCALL in connection to github.com:443`, "Operation too slow", "Could not resolve host", or "no answer in 20 s from https://github.com/…" | GitHub cannot be reached from this network ([Network access](#network-access)) |
 | The install stops at apt's "Waiting for cache lock" | Ubuntu's automatic updates hold the package lock (common right after a fresh install); the script waits up to 10 minutes |
 | `:Longhand update` says "Unpinned changes" | It starts from a pinned state: `:Longhand pin` keeps your changes, `:Longhand rollback` drops them; then run it again |
 | `install.sh` says "no terminal to ask on" | It runs without a terminal (CI, cron): add `--yes` |
