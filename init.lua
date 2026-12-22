@@ -3876,6 +3876,29 @@ package.preload["longhand.languages"] = function()
       format = { sql = { "sql_formatter" }, mysql = { "sql_formatter" } },
       indent = { width = 2 },
     },
+    -- slang-server knows the code (go to definition across files, completion,
+    -- undeclared names) without a file list; Verible, which needs one and
+    -- completes nothing, only formats.
+    verilog = {
+      label = "Verilog/SystemVerilog", ft = { "verilog", "systemverilog" }, ts = { "systemverilog" },
+      lsp = { "slang_server" },
+      tools = {
+        { bin = "slang-server", mason = "slang-server", server = "slang_server" },
+        { bin = "verible-verilog-format", mason = "verible" },
+      },
+      format = { verilog = { "verible" }, systemverilog = { "verible" } },
+      indent = { width = 2 },
+    },
+    vhdl = {
+      label = "VHDL", ft = { "vhdl" }, ts = { "vhdl" },
+      lsp = { "vhdl_ls" },   -- only in a project with a vhdl_ls.toml (section 10)
+      tools = {
+        { bin = "vhdl_ls", mason = "rust_hdl", server = "vhdl_ls" },
+        { bin = "vsg", mason = "vsg", needs = PY },
+      },
+      format = { vhdl = { "vsg" } },
+      indent = { width = 2 },
+    },
     make = {
       label = "Make", ft = { "make" }, ts = { "make" },
       lsp = {}, tools = {}, format = {},
@@ -4898,6 +4921,11 @@ package.preload["longhand.lsp"] = function()
       workspace = { checkThirdParty = false },
     } },
   })
+
+  -- vhdl_ls learns the libraries from the project's vhdl_ls.toml; without one,
+  -- nvim-lspconfig does not start it (:Longhand doctor says so). Its filetypes
+  -- there name "vhd" too, which Neovim never sets.
+  vim.lsp.config("vhdl_ls", { filetypes = { "vhdl" } })
 
   vim.lsp.config("html", { filetypes = { "html", "jsp" } })
   vim.lsp.config("emmet_language_server", {
@@ -6490,6 +6518,9 @@ package.preload["longhand.plugins"] = function()
 
         return {
           formatters_by_ft = by_ft,
+          -- vsg ends with 1 when it formatted the file but found rules only you
+          -- can satisfy (a process without a label).
+          formatters = { vsg = { exit_codes = { 0, 1 } } },
           default_format_opts = { lsp_format = "fallback" },
           -- Called before each write; returning nil skips formatting.
           format_on_save = function(buf)
@@ -6512,7 +6543,7 @@ package.preload["longhand.plugins"] = function()
         }
       end,
       keys = Keys.lazy_keys({
-        { "code.format", function() require("conform").format({ timeout_ms = 2000 }) end },
+        { "code.format", function() require("conform").format({ timeout_ms = 20000 }) end },
         { "toggle.format_on_save", function()
           vim.g.format_on_save = not vim.g.format_on_save
           notify("Format on save: " .. (vim.g.format_on_save and "ON" or "OFF"))
@@ -8113,6 +8144,10 @@ package.preload["longhand.commands"] = function()
       -- indent the lines after the first under its text.
       for _, problem in ipairs((Provision.P.lang[id] or {}).problems or {}) do
         add("      ! " .. (problem:gsub("[\r\n]+$", ""):gsub("\r?\n", "\n        ")))
+      end
+      if id == "vhdl" and Provision.P.lang[id] and exe("vhdl_ls") and #vim.lsp.get_clients({ name = "vhdl_ls" }) == 0 then
+        add("      ! vhdl_ls has not started: it needs a vhdl_ls.toml in the project's root folder, naming the")
+        add("        libraries and their files. Highlighting and formatting work without it.")
       end
       if id == "c" and exe("clangd") then
         local r = Proc.run({ "clangd", "--version" }, { text = true })

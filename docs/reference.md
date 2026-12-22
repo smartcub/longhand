@@ -1181,6 +1181,8 @@ up yourself (`dap.adapters.codelldb` and so on) is used as it is, not downloaded
 | Dockerfile | dockerls | — | — | Node.js (auto) |
 | XML | lemminx | via LSP | — | — |
 | SQL | — | sql-formatter | — | Node.js (auto) |
+| Verilog / SystemVerilog | slang-server | verible | — | — |
+| VHDL | vhdl_ls | vsg | — | Python 3 with venv (vsg) |
 | Make, Vim script | — | — | — | — (highlighting only) |
 
 - **Indentation**: 2 spaces by default; Python, Rust, Java and PHP use 4; Go uses
@@ -1188,6 +1190,19 @@ up yourself (`dap.adapters.codelldb` and so on) is used as it is, not downloaded
 - **intelephense**'s free tier covers completion, diagnostics and navigation;
   renaming and some refactors need a licence.
 - **basedpyright** runs with `typeCheckingMode = "standard"`.
+- **Verilog, SystemVerilog and VHDL** (RTL code) are formatted by `<leader>cf`
+  only, never on save. slang-server needs no configuration; it has no build
+  for a Mac with an Intel processor, where highlighting and formatting still work.
+- **vhdl_ls** starts only in a project with a `vhdl_ls.toml` in its root folder,
+  which names the libraries and their files. Without it, highlighting and
+  formatting still work. The least it needs:
+
+  ```toml
+  [libraries]
+  lib.files = ["src/**/*.vhd"]
+  ```
+
+  It has no build for a Mac with an Intel processor or for Linux on ARM.
 
 ### Building and running
 
