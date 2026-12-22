@@ -7665,16 +7665,30 @@ package.preload["longhand.commands"] = function()
       return notify(("Unpinned changes (%s): :Longhand pin or :Longhand rollback first."):format(table.concat(why, "; ")), vim.log.levels.WARN)
     end
     local function start(version)
+      -- --log: the script writes its lines to a file as well, whole (the
+      -- terminal wraps long ones). Once its window is closed, the message
+      -- repeats from there what it said last.
+      local log = vim.fn.tempname()
       local args = { LC.current_exe(), "-l", FILE.init, "update" }
       if version ~= "" then args[#args + 1] = version end
+      vim.list_extend(args, { "--log", log })
       local function done(code)
+        local last, err   -- the last line it said ("==> ", "!!  "); its error ("xx  ")
+        for line in (Fs.read_file(log) or ""):gmatch("[^\n]+") do
+          local mark, text = line:sub(1, 4), line:sub(5)
+          if mark == "xx  " then err = text elseif mark == "==> " or mark == "!!  " then last = text end
+        end
+        os.remove(log)
         local cand = LC.candidate()
         if code == 0 and cand and cand.scope == "release" then
           return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
         elseif code == 0 then
-          return "Longhand update: nothing changed (its window said why)."
+          return "Longhand update: " .. (last or "nothing changed.")   -- "Already on release 2.0.0." or "Nothing changed."
         end
-        return "Longhand update failed: its window said why.", vim.log.levels.WARN
+        -- Stopped by an error or Ctrl+C: the undo's verdict, if it had something to put back.
+        local undone = last and last:match("^Rolled back.*") or nil
+        return (err and "Longhand update failed: " .. err or "Longhand update cancelled.")
+          .. (undone and " " .. undone or ""), vim.log.levels.WARN
       end
       if HEADLESS then
         local r = Proc.run(args, { text = true })
