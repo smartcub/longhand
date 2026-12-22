@@ -1561,7 +1561,7 @@ Start with **`:Longhand doctor`**. Then:
 | `nvim` still starts another Neovim after installing | Open a new terminal (or `exec $SHELL -l`). `type -a nvim` lists every `nvim` in `PATH` order; the first must be `~/.local/bin/nvim`. If you declined the startup-file line, add `~/.local/bin` to `PATH` yourself. Windows: a system-wide Neovim comes first on `PATH`; remove it ([What installing changes](#what-installing-changes)) |
 | `install.ps1` "cannot be loaded because running scripts is disabled" | Start it with `powershell -ExecutionPolicy Bypass -File install.ps1` ([Local install](#local-install)) |
 | An install printed `Nvim: Caught deadly signal 'SIGINT'` | Expected after Ctrl+C; the install was reverted ([Cancelling](#cancelling)) |
-| `curl: (35) … SSL_ERROR_SYSCALL in connection to github.com:443`, "Operation too slow", or "no answer from github.com" | GitHub cannot be reached from this network ([Network access](#network-access)) |
+| `curl: (35) … SSL_ERROR_SYSCALL in connection to github.com:443`, "Operation too slow", "Could not resolve host", or "no answer in 20 s from https://github.com/…" | GitHub cannot be reached from this network ([Network access](#network-access)) |
 | The install stops at apt's "Waiting for cache lock" | Ubuntu's automatic updates hold the package lock (common right after a fresh install); the script waits up to 10 minutes |
 | `:Longhand update` says "Unpinned changes" | It starts from a pinned state: `:Longhand pin` keeps your changes, `:Longhand rollback` drops them; then run it again |
 | `install.sh` says "no terminal to ask on" | It runs without a terminal (CI, cron): add `--yes` |

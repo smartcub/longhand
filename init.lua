@@ -1167,13 +1167,14 @@ do
     end
     job = vim.system({ "git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=15",
       "ls-remote", "--tags", "--refs", url },
-      { text = true, detach = not IS_WIN, env = { GIT_TERMINAL_PROMPT = "0" } },
+      -- LC_ALL = "C": git's errors in English, which LC.cause reads.
+      { text = true, detach = not IS_WIN, env = { GIT_TERMINAL_PROMPT = "0", LC_ALL = "C" } },
       function(r)
         if r.code == 0 then return finish(r.stdout or "") end
         finish(nil, ("cannot list the tags of %s: %s\n    %s"):format(url, vim.trim(r.stderr or ""), Platform.NET_HINT))
       end)
     timer:start(20000, 0, function()
-      kill(); finish(nil, ("no answer from %s in 20 s. %s"):format(url, Platform.NET_HINT))
+      kill(); finish(nil, ("no answer in 20 s from %s\n    %s"):format(url, Platform.NET_HINT))
     end)
     return function() on_done = nil; kill(); finish() end
   end
@@ -1183,6 +1184,14 @@ do
     vim.wait(25000, function() return out ~= nil or err ~= nil end, 50)
     if not out then fail(err or ("no answer from " .. url)) end
     return out
+  end
+
+  -- What went wrong, out of a whole error, for where there is room for a line:
+  -- the reason curl or git gives, without the address (it can fill the line),
+  -- else the error's first line.
+  function LC.cause(err)
+    return err:match(".*curl: %(%d+%) ([^\n]+)") or err:match("unable to access '[^\n]-': ([^\n]+)")
+      or err:match("fatal: ([^\n]+)") or err:match("^[^\n]*")
   end
 
   -- The vX.Y.Z tags in ls-remote's output, oldest first.
@@ -7535,7 +7544,8 @@ package.preload["longhand.commands"] = function()
       api.nvim_buf_set_extmark(b, field, 0, #prompt, { end_row = 0, end_col = #head_line(), hl_group = "LonghandMenuSel" })
     end
     local function list_lines()
-      if not tags then return { " " .. (err and err:match("^[^\n]*") or "Looking for releases …") } end
+      if err then return { " Cannot list the releases:", " " .. LC.cause(err) } end
+      if not tags then return { " Looking for releases …" } end
       local lines = {}
       for i, tag in ipairs(tags) do lines[i] = " " .. label(tag) end
       return lines
@@ -7581,14 +7591,16 @@ package.preload["longhand.commands"] = function()
           relative = "editor", row = row + 3, col = col, width = width, height = height,
           style = "minimal", border = "rounded",
         })
-        vim.wo[list_win].cursorline = true
         vim.wo[list_win].winhighlight = "CursorLine:LonghandMenuSel"   -- see Habits
+        for _, o in ipairs({ "wrap", "linebreak", "breakindent" }) do vim.wo[list_win][o] = true end   -- a long error
         local function map(lhs, fn) vim.keymap.set("n", lhs, fn, { buf = api.nvim_win_get_buf(list_win), nowait = true }) end
         map("<CR>", function() close_list(true) end)
         for _, lhs in ipairs({ "<Tab>", "<Esc>" }) do map(lhs, function() close_list(false) end) end
         map("q", close)
         map("<LeftMouse>", click)
       end
+      vim.wo[list_win].cursorline = tags ~= nil   -- a line to pick, not an error or a wait
+      if err then api.nvim_win_set_height(list_win, math.min(api.nvim_win_text_height(list_win, {}).all, 10)) end
       local at = tags and vim.fn.index(tags, chosen or tags[1]) + 1 or 1
       api.nvim_win_set_cursor(list_win, { math.max(1, at), 0 })
     end
@@ -7673,10 +7685,12 @@ package.preload["longhand.commands"] = function()
       if version ~= "" then args[#args + 1] = version end
       vim.list_extend(args, { "--log", log })
       local function done(code)
-        local last, err   -- the last line it said ("==> ", "!!  "); its error ("xx  ")
+        local last, err   -- the last line it said ("==> ", "!!  "); its error ("xx  " and the lines after it)
         for line in (Fs.read_file(log) or ""):gmatch("[^\n]+") do
           local mark, text = line:sub(1, 4), line:sub(5)
-          if mark == "xx  " then err = text elseif mark == "==> " or mark == "!!  " then last = text end
+          if mark == "xx  " then err = text
+          elseif mark == "==> " or mark == "!!  " then last = text
+          elseif err then err = err .. "\n" .. line end
         end
         os.remove(log)
         local cand = LC.candidate()
@@ -7687,8 +7701,17 @@ package.preload["longhand.commands"] = function()
         end
         -- Stopped by an error or Ctrl+C: the undo's verdict, if it had something to put back.
         local undone = last and last:match("^Rolled back.*") or nil
-        return (err and "Longhand update failed: " .. err or "Longhand update cancelled.")
-          .. (undone and " " .. undone or ""), vim.log.levels.WARN
+        undone = undone and " " .. undone or ""
+        if not err then return "Longhand update cancelled." .. undone, vim.log.levels.WARN end
+        -- In one line: a longer message would stop at "Press ENTER".
+        local said, cause = "Longhand update failed: ", LC.cause(err)
+        local room = vim.v.echospace - vim.fn.strdisplaywidth(said .. undone)
+        if not HEADLESS and vim.fn.strdisplaywidth(cause) > room then
+          repeat cause = vim.fn.strcharpart(cause, 0, vim.fn.strcharlen(cause) - 1)
+          until cause == "" or vim.fn.strdisplaywidth(cause) < room
+          cause = cause .. "…"
+        end
+        return said .. cause .. undone, vim.log.levels.WARN
       end
       if HEADLESS then
         local r = Proc.run(args, { text = true })
