@@ -252,6 +252,8 @@ Mason.
 | JS / TS, HTML, CSS | vtsls, eslint, html, cssls | prettier | — |
 | PHP | intelephense | php-cs-fixer | — |
 | Lua, Shell, TOML | lua_ls, bashls, taplo | stylua, shfmt, taplo | — |
+| Verilog, SystemVerilog | slang-server | Verible | — |
+| VHDL | vhdl_ls (needs a `vhdl_ls.toml`) | vsg | — |
 | JSON, YAML, Markdown, XML, SQL, CMake, Dockerfile, Assembly | (their usual servers) | prettier and others | — |
 
 Saving formats only where the project has adopted the formatter (a
