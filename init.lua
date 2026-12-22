@@ -130,6 +130,23 @@
 -- (in script mode the same command line, so `uninstall` always works); when
 -- ours is the old one, give the command that installs from this file.
 -- This part runs in old Neovims, so it uses only long-standing functions.
+-- The runtime of the Neovim that runs this. A Longhand before 2.0.0, updating
+-- to a release with another Neovim, starts it for :Longhand sync with its own
+-- runtime in the environment ($VIMRUNTIME, $VIM): the new Neovim then loads the
+-- old one's files and stops at E5113. Those releases cannot be changed, but it
+-- is this file that runs here, so it puts the paths right first.
+do
+  local real = (vim.uv or vim.loop).fs_realpath
+  local got, prog = vim.env.VIMRUNTIME, real(vim.v.progpath)
+  local own = prog and real(vim.fn.fnamemodify(prog, ":h:h") .. "/share/nvim/runtime")
+  if got and own and got:gsub("\\", "/"):find("/longhand/", 1, true) and real(got) ~= own then
+    vim.env.VIMRUNTIME, vim.env.VIM = own, vim.fn.fnamemodify(own, ":h")
+    for _, o in ipairs({ "runtimepath", "packpath" }) do
+      vim.o[o] = vim.o[o]:gsub(vim.pesc(got), (own:gsub("%%", "%%%%")))
+    end
+  end
+end
+
 do
   local script = type(_G.arg) == "table" and _G.arg[0] ~= nil
   local needs = script and "0.12" or "0.13"
@@ -1655,6 +1672,16 @@ do
     return moved
   end
 
+  -- After a change of release or of Neovim: how many plugins its sync has not
+  -- brought to the LOCK (0: none, or nothing changed). A release tried as a
+  -- candidate, or a switch (no candidate, parsers to rebuild); update-unsafe's
+  -- candidate is left out: its plugins are away from the LOCK until the pin.
+  function LC.sync_due()
+    local cand = LC.candidate()
+    local changed = cand and cand.scope == "release" or not cand and LC.pending().parsers
+    return changed and LC.plugins_moved() or 0
+  end
+
   -- "pinned", "modified" or "candidate", with the reasons.
   function LC.generation_state()
     local cand = LC.candidate()
@@ -2633,7 +2660,9 @@ do
     if drop_trash then rm(DIR.trash) end
     LC.say("Installed. Generation in effect: " .. name)
     if #backups > 0 then   -- only when step 4 actually set something aside
-      LC.say("Your previous configuration is kept as *-orig; it still runs with:  NVIM_APPNAME=nvim-orig nvim")
+      -- Not on a new machine: there only state/nvim is set aside, which the
+      -- Neovim running this installer has just made (its log).
+      if lexists(DIR.config .. "-orig") then LC.say("Your previous configuration is kept as *-orig; it still runs with:  NVIM_APPNAME=nvim-orig nvim") end
     end
     for _, n in ipairs(notes) do LC[n[1]](n[2]) end
   end
@@ -4845,9 +4874,7 @@ package.preload["longhand.provision"] = function()
   -- After a change of release or of Neovim, the Longhand that made it brought
   -- the plugins to the new LOCK with :Longhand sync in the new Neovim; an older
   -- Longhand passed that Neovim its own runtime (see LC.nvim_env) and the sync
-  -- failed. This file's code runs here, so it says so: for a release tried as a
-  -- candidate, or a switch (no candidate, parsers to rebuild). update-unsafe's
-  -- candidate is left out: its plugins are away from the LOCK until the pin.
+  -- failed. This file's code runs here, so it says so (LC.sync_due).
   vim.api.nvim_create_autocmd("VimEnter", {
     once = true,
     callback = function()
@@ -4856,7 +4883,7 @@ package.preload["longhand.provision"] = function()
       local changed = cand and cand.scope == "release" or not cand and LC.pending().parsers
       if not (changed or LC.pending().parsers) then return end
       vim.defer_fn(function()
-        local moved = changed and LC.plugins_moved() or 0
+        local moved = LC.sync_due()
         if moved > 0 then   -- the sync also rebuilds the parsers, with the LOCK's nvim-treesitter
           return notify(("%d plugin(s) differ from the LOCK: run :Longhand sync"):format(moved), vim.log.levels.WARN)
         end
@@ -7828,6 +7855,11 @@ package.preload["longhand.commands"] = function()
     -- started from that file (its LOCK.release), or it would pin old specs.
     if cand and cand.scope == "release" and LOCK.release ~= cand.to then
       return notify(("Restart Neovim first: release %s is in place but not yet running."):format(cand.to), vim.log.levels.WARN)
+    end
+    -- Pinned now, the old release's plugins would go into the new LOCK.
+    local due = LC.sync_due()
+    if due > 0 then
+      return notify(("%d plugin(s) are not at the LOCK yet: :Longhand sync first."):format(due), vim.log.levels.WARN)
     end
     local state = LC.generation_state()
     if state == "pinned" then return notify("Nothing new to pin: the live state is generation " .. LC.gen_current() .. ".") end
