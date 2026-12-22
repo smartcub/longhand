@@ -344,7 +344,7 @@ and Neovim version. The workflow:
 | Command | What it does |
 |:--|:--|
 | `:Longhand update` | Move to the newest **release of Longhand** as a candidate: one `init.lua` whose Neovim and plugins were proven together. Your own changes to `init.lua` are merged in |
-| `:Longhand update v1.2.0` | The same, to that release (`:Longhand update` lists the releases in its window) |
+| `:Longhand update v1.2.0` | The same, to that release (`:Longhand update` alone opens a menu to pick one, see below) |
 | `:Longhand update-unsafe` | Try what is newer **upstream**, unproven: choose in a checklist among Neovim and each plugin. `--all` takes everything; `vX.Y.Z` changes only Neovim (crossing a minor version asks first). A Neovim older than this `init.lua` runs on (0.13) is refused: `:Longhand update vX.Y.Z` goes back to a release made for it |
 | `:Longhand diff` | Show what the live state changes against the generation in effect: release, Neovim, each plugin's commits (with their subjects), edits to `init.lua` |
 | `:Longhand pin` | Approve the live state: write it into the `LOCK` of `init.lua` and store the file as a new generation |
@@ -359,8 +359,18 @@ release as published, and your version stays stored as a generation
 (`:Longhand switch` returns to it). `:Longhand update` starts from a pinned state, so
 `:Longhand pin` or `:Longhand rollback` any unpinned changes first.
 
-**The `:Longhand update` window.** The update runs in a floating window that lists
-the releases and shows its progress; the editor stays usable meanwhile. Any
+**Choosing a release.** `:Longhand update` opens a small menu at once: `Update to:
+newest ▾`. The list of releases is fetched in the background and never holds the
+menu up; once it is there, the line names the newest. `Enter` starts the update: the
+newest, unless you picked another (it does not wait for the list). `Tab`, `Down` or
+a click on the line lists the releases, newest first, with the one you have marked;
+`Enter` or a click picks one, `Tab` or `Esc` closes the list. `q` or a click outside
+closes the menu at any time (`Esc` too, once the list is closed), back to where you
+were, and stops the fetch. With `update_menu = false` it goes straight to the
+newest, as before 2.1.0; `:Longhand update vX.Y.Z` never shows the menu.
+
+**The `:Longhand update` window.** The update runs in a floating window that names
+the newest release and shows its progress; the editor stays usable meanwhile. Any
 question it asks is answered there. `Ctrl+C` in the window cancels and puts
 everything back as it was. When it ends, the window keeps its full output
 until you press `q` (or `Esc`, or any key while the cursor still blinks in it)
@@ -1358,6 +1368,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
 | `keymap` | `true` | `:Longhand keymap`: a keymap scheme between Longhand's keys and yours ([below](#keymap-schemes)) |
+| `update_menu` | `true` | `:Longhand update` first opens a menu of the releases, the newest preselected ([Generations](#generations)); `false`: straight to the newest |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comments ([below](#your-own-snippets-and-doc-comments)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
 | `github_raw` | `https://raw.githubusercontent.com` | Where `:Longhand update` downloads a release's `init.lua` from |
