@@ -3298,11 +3298,86 @@ package.preload["longhand.habits"] = function()
   -- it follows its line as lines are added or deleted above it; deleting the
   -- line hides it (invalidate), and undoing the deletion brings it back. mm takes
   -- the place of mark m; ma, mb and the other marks are as they were.
+  -- Colours of Longhand's own highlights, worked out from the colour scheme
+  -- rather than written in, so that they keep its look: one of its colours,
+  -- darker (on a dark background) or lighter (on a light one), its hue
+  -- unchanged, just far enough to be seen. Far enough is a WCAG contrast
+  -- ratio: 1 for the same colour, 21 for black on white; text wants 4.5.
+  -- They are worked out again on every ColorScheme.
+  local Colour = {}
+  -- The colour (a number) of the first { group, "fg" | "bg" } the scheme sets.
+  function Colour.of(...)
+    for _, s in ipairs({ ... }) do
+      local h = vim.api.nvim_get_hl(0, { name = s[1], link = false })
+      local key = h.reverse and (s[2] == "fg" and "bg" or "fg") or s[2]
+      if h[key] then return h[key] end
+    end
+  end
+  local function channel(c, i) return math.floor(c / 256 ^ (3 - i)) % 256 end
+  local function luminance(c)
+    local l = 0
+    for i, w in ipairs({ 0.2126, 0.7152, 0.0722 }) do
+      local v = channel(c, i) / 255
+      l = l + w * (v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4)
+    end
+    return l
+  end
+  function Colour.contrast(a, b)
+    local x, y = luminance(a), luminance(b)
+    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05)
+  end
+  -- The first colour on the way from a to b (1 % steps) that ok accepts; b if none.
+  function Colour.first(a, b, ok)
+    for step = 0, 100 do
+      local c = 0
+      for i = 1, 3 do c = c * 256 + math.floor(channel(a, i) + (channel(b, i) - channel(a, i)) * step / 100 + 0.5) end
+      if ok(c) then return c end
+    end
+    return b
+  end
+  -- A background for whole lines in the hue of `accent`: from black (dark
+  -- scheme) or white toward it, the first beyond the editor's background by
+  -- `need` and the cursor line's by `cursor`. nil without the colours.
+  function Colour.tint(accent, need, cursor)
+    local bg, cl = Colour.of({ "Normal", "bg" }), Colour.of({ "CursorLine", "bg" })
+    if not (accent and bg) then return nil end
+    local dark = vim.o.background == "dark"
+    return Colour.first(dark and 0 or 0xffffff, accent, function(c)
+      return (luminance(c) > luminance(bg)) == dark and Colour.contrast(c, bg) >= need
+        and (not cl or Colour.contrast(c, cl) >= cursor)
+    end)
+  end
+  -- Text on `bg`: of the colours given (nil ones skipped), the one that reads
+  -- best; bg moved away from it until they reach `need`. Returns fg, bg.
+  function Colour.label(bg, need, ...)
+    local fg
+    for i = 1, select("#", ...) do
+      local c = select(i, ...)
+      if c and (not fg or Colour.contrast(c, bg) > Colour.contrast(fg, bg)) then fg = c end
+    end
+    if not fg then return nil, bg end
+    local away = luminance(fg) > luminance(bg) and 0 or 0xffffff
+    return fg, Colour.first(bg, away, function(c) return Colour.contrast(fg, c) >= need end)
+  end
+  -- LonghandMenuSel: the line picked in Longhand's menus (the update menu, the
+  -- update-unsafe checklist). Their windows float, and CursorLine has a
+  -- float's own background in some schemes; a menu's selection (PmenuSel) is
+  -- made for this, with its text made readable if the scheme's is not.
+  local function menu_colour()
+    local bg = Colour.of({ "PmenuSel", "bg" }, { "Visual", "bg" })
+    if not bg then return vim.api.nvim_set_hl(0, "LonghandMenuSel", { link = "PmenuSel" }) end
+    local fg, sel = Colour.label(bg, 4.5, Colour.of({ "PmenuSel", "fg" }), Colour.of({ "Normal", "fg" }), Colour.of({ "Normal", "bg" }))
+    vim.api.nvim_set_hl(0, "LonghandMenuSel", { fg = fg, bg = sel })
+  end
+  menu_colour()
+  vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = menu_colour })
+
   local line_marks = vim.api.nvim_create_namespace("longhand_line_marks")
   local function line_marks_colour()
-    -- Solarized's yellow, darkened to a background, as a changed line in a diff
-    -- is: plain to see, and not the cursor line's colour.
-    vim.api.nvim_set_hl(0, "LonghandLineMark", { bg = vim.o.background == "light" and "#f5e7b6" or "#3d3a00" })
+    -- The scheme's TODO yellow as a background (like a changed line in a
+    -- diff): plain to see, and not the cursor line's colour.
+    local bg = Colour.tint(Colour.of({ "Todo", "bg" }, { "Todo", "fg" }, { "DiagnosticWarn", "fg" }), 1.3, 1.2)
+    vim.api.nvim_set_hl(0, "LonghandLineMark", bg and { bg = bg } or { link = "Visual" })
   end
   line_marks_colour()
   vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
@@ -3450,7 +3525,7 @@ package.preload["longhand.habits"] = function()
     vim.api.nvim_create_user_command("DiffOrig", compare_disk,
       { desc = "Compare this buffer with the file on disk (again: close)" })
   end
-  return { habits = habits }
+  return { habits = habits, Colour = Colour }
 end
 local Habits = require("longhand.habits")
 
@@ -3798,13 +3873,21 @@ package.preload["longhand.languages"] = function()
   -- its highlights are emptied too, in case it was installed while on.
   -- The colours are Longhand's: NeoSolarized leaves these groups to Neovim's
   -- links (to diagnostics), which it draws as a bare undercurl, or not at all.
-  -- Each kind gets TODO's look, a Solarized colour behind the word.
+  -- Each kind gets TODO's look: one of the scheme's colours behind the word,
+  -- the text in its foreground or background colour, whichever reads better.
   if SETTINGS.todo then
     for _, L in pairs(LANGS) do table.insert(L.ts, "comment") end
     local function todo_colours()
-      local fg = vim.o.background == "light" and "#fdf6e3" or "#002b36"
-      for kind, bg in pairs({ todo = "#b58900", note = "#268bd2", warning = "#cb4b16", error = "#dc322f" }) do
-        vim.api.nvim_set_hl(0, "@comment." .. kind, { fg = fg, bg = bg })
+      local C = Habits.Colour
+      local fg, bg = C.of({ "Normal", "fg" }), C.of({ "Normal", "bg" })
+      for kind, accent in pairs({
+        todo = C.of({ "Todo", "bg" }, { "Todo", "fg" }),
+        note = C.of({ "Identifier", "fg" }, { "Title", "fg" }),
+        warning = C.of({ "IncSearch", "bg" }, { "WarningMsg", "fg" }),
+        error = C.of({ "ErrorMsg", "fg" }, { "Error", "fg" }),
+      }) do
+        local text, behind = C.label(accent or 0, 4.5, fg, bg)
+        vim.api.nvim_set_hl(0, "@comment." .. kind, accent and { fg = text, bg = behind } or { link = "Todo" })
       end
     end
     todo_colours()
@@ -4850,17 +4933,19 @@ package.preload["longhand.lsp"] = function()
   -- The symbol under the cursor, highlighted where else this file uses it: the
   -- server's answer (the same variable, not the same word), places that change
   -- it in another colour than places that read it. After the cursor rests
-  -- (CursorHold), cleared as it moves; not in Insert mode. The colours are
-  -- Solarized blue and orange, darkened to backgrounds as the highlighted lines'
-  -- yellow is.
+  -- (CursorHold), cleared as it moves; not in Insert mode. The colours are the
+  -- scheme's blue (identifiers) and orange (the current search match), made
+  -- backgrounds as the highlighted lines' yellow is (Habits.Colour).
   local symbols = { on = SETTINGS.symbol_highlight }   -- group: its autocmds, when enabled
   if SETTINGS.symbol_highlight then
     symbols.group = vim.api.nvim_create_augroup("longhand_symbols", { clear = true })
     local function symbol_colours()
-      local light = vim.o.background == "light"
-      vim.api.nvim_set_hl(0, "LspReferenceText", { bg = light and "#c3d9ea" or "#266d8f" })
+      local C = Habits.Colour
+      local read = C.tint(C.of({ "Identifier", "fg" }, { "Function", "fg" }), 2, 1.6)
+      local write = C.tint(C.of({ "IncSearch", "bg" }, { "Statement", "fg" }), 2, 1.6)
+      vim.api.nvim_set_hl(0, "LspReferenceText", read and { bg = read } or { link = "Visual" })
       vim.api.nvim_set_hl(0, "LspReferenceRead", { link = "LspReferenceText" })
-      vim.api.nvim_set_hl(0, "LspReferenceWrite", { bg = light and "#eec3ab" or "#8a4420" })
+      vim.api.nvim_set_hl(0, "LspReferenceWrite", write and { bg = write } or { link = "Visual" })
     end
     symbol_colours()
     vim.api.nvim_create_autocmd("ColorScheme", { group = symbols.group, callback = symbol_colours })
@@ -7313,6 +7398,7 @@ package.preload["longhand.commands"] = function()
     -- one highlighted.
     vim.wo[win].number, vim.wo[win].relativenumber = false, false
     vim.wo[win].wrap, vim.wo[win].cursorline = false, true
+    vim.wo[win].winhighlight = "CursorLine:LonghandMenuSel"   -- see Habits
     -- The cursor stays inside the brackets of an item line: column 1 (0-based)
     -- of the lines below the header. Any move (j/k, gg/G, a mouse click) is
     -- put back there.
@@ -7434,10 +7520,19 @@ package.preload["longhand.commands"] = function()
       if tag == have then notes[#notes + 1] = "you have" end
       return #notes == 0 and tag or ("%s (%s)"):format(tag, table.concat(notes, ", "))
     end
+    -- " Update to: " and a field: the release, then ▾ at the right end. The
+    -- field is drawn as a menu's selection, so it reads as one to open.
+    local prompt = " Update to: "
     local function head_line()
       local shown = chosen or (tags and tags[1])
-      local text = " Update to: " .. (shown and label(shown) or "newest")
-      return text .. (" "):rep(math.max(1, width - vim.fn.strdisplaywidth(text) - 2)) .. "▾"
+      local text = prompt .. (shown and label(shown) or "newest")
+      return text .. (" "):rep(math.max(1, width - vim.fn.strdisplaywidth(text) - 2)) .. "▾ "
+    end
+    local field = api.nvim_create_namespace("longhand_update_menu")
+    local function draw_head(b)
+      api.nvim_buf_clear_namespace(b, field, 0, -1)
+      fill(b, { head_line() })
+      api.nvim_buf_set_extmark(b, field, 0, #prompt, { end_row = 0, end_col = #head_line(), hl_group = "LonghandMenuSel" })
     end
     local function list_lines()
       if not tags then return { " " .. (err and err:match("^[^\n]*") or "Looking for releases …") } end
@@ -7446,12 +7541,14 @@ package.preload["longhand.commands"] = function()
       return lines
     end
 
-    local head_buf = scratch({ head_line() })
+    local head_buf = scratch({})
+    draw_head(head_buf)
     local head = api.nvim_open_win(head_buf, true, {
       relative = "editor", row = row, col = col, width = width, height = 1, style = "minimal",
       border = "rounded", title = " Longhand update ", title_pos = "center",
       footer = " Enter: update · Tab: releases · Esc: cancel ", footer_pos = "center",
     })
+    api.nvim_win_set_cursor(head, { 1, #prompt })   -- on the field
 
     local function close()
       if closed then return end
@@ -7470,7 +7567,8 @@ package.preload["longhand.commands"] = function()
       api.nvim_set_current_win(head)
       pcall(api.nvim_win_close, list_win, true)
       list_win = nil
-      fill(head_buf, { head_line() })
+      draw_head(head_buf)
+      api.nvim_win_set_cursor(head, { 1, #prompt })
     end
     local function show_list()
       local lines = list_lines()
@@ -7483,10 +7581,8 @@ package.preload["longhand.commands"] = function()
           relative = "editor", row = row + 3, col = col, width = width, height = height,
           style = "minimal", border = "rounded",
         })
-        -- The line under the cursor in the colours of a menu's selection:
-        -- CursorLine has the float's own background in NeoSolarized.
         vim.wo[list_win].cursorline = true
-        vim.wo[list_win].winhighlight = "CursorLine:PmenuSel"
+        vim.wo[list_win].winhighlight = "CursorLine:LonghandMenuSel"   -- see Habits
         local function map(lhs, fn) vim.keymap.set("n", lhs, fn, { buf = api.nvim_win_get_buf(list_win), nowait = true }) end
         map("<CR>", function() close_list(true) end)
         for _, lhs in ipairs({ "<Tab>", "<Esc>" }) do map(lhs, function() close_list(false) end) end
@@ -7538,7 +7634,7 @@ package.preload["longhand.commands"] = function()
         else
           err = e
         end
-        fill(head_buf, { head_line() })
+        draw_head(head_buf)
         if list_open() then show_list() end
       end)
     end)

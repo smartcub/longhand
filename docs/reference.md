@@ -1316,6 +1316,11 @@ Pinned by the `LOCK`; a new release (`:Longhand update`) brings newer ones.
 | Tools | toggleterm, vim-fugitive, gitsigns, diffview, vim-flog, persistence |
 | Debug | nvim-dap, nvim-dap-ui, nvim-nio |
 
+Longhand's own colours (lines marked with `mm`, the symbol under the cursor,
+TODO and FIXME in comments, the line picked in its menus) are worked out from the
+colour scheme each time it is loaded: its own colours, darker or lighter, so
+they keep its look in a dark or a light background, and stay readable.
+
 ### Adding and removing plugins
 
 Plugins are git repositories, mostly on GitHub (see awesome-neovim or dotfyle.com).
