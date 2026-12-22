@@ -3390,6 +3390,25 @@ package.preload["longhand.habits"] = function()
   end
   line_marks_colour()
   vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = line_marks_colour })
+  -- The mark itself draws nothing: it is a point that follows its line (its
+  -- hl_group makes Neovim redraw the line when it comes or goes). The line's
+  -- colour is drawn each time the line is, below Tree-sitter's and the LSP's. An
+  -- extmark's line_hl_group would cover the symbol under the cursor and the
+  -- TODO labels, whatever its priority.
+  vim.api.nvim_set_decoration_provider(line_marks, {
+    on_win = function(_, _, buf)   -- false: nothing to draw in this window
+      return #vim.api.nvim_buf_get_extmarks(buf, line_marks, 0, -1, { limit = 1 }) > 0
+    end,
+    on_line = function(_, _, buf, row)
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, line_marks, { row, 0 }, { row, -1 }, { details = true })) do
+        if not m[4].invalid then
+          vim.api.nvim_buf_set_extmark(buf, line_marks, row, 0, { end_row = row + 1, end_col = 0, strict = false,
+            hl_group = "LonghandLineMark", hl_eol = true, ephemeral = true, priority = vim.hl.priorities.treesitter - 1 })
+          return
+        end
+      end
+    end,
+  })
   Keys.bind("bookmark.toggle", function()
     local row = vim.api.nvim_win_get_cursor(0)[1] - 1
     local cleared = false
@@ -3400,7 +3419,7 @@ package.preload["longhand.habits"] = function()
     end
     if not cleared then
       vim.api.nvim_buf_set_extmark(0, line_marks, row, 0, {
-        line_hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
+        hl_group = "LonghandLineMark", invalidate = true, undo_restore = true,
       })
     end
   end)
@@ -7695,7 +7714,7 @@ package.preload["longhand.commands"] = function()
         os.remove(log)
         local cand = LC.candidate()
         if code == 0 and cand and cand.scope == "release" then
-          return ("Release %s is ready as a candidate. Restart to try it; :Longhand diff, then :Longhand pin or :Longhand rollback."):format(cand.to)
+          return ("Release %s is ready: restart Neovim to try it, then :Longhand pin."):format(cand.to)   -- fits 80 columns
         elseif code == 0 then
           return "Longhand update: " .. (last or "nothing changed.")   -- "Already on release 2.0.0." or "Nothing changed."
         end
