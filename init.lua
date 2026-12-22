@@ -240,6 +240,7 @@ local SETTINGS = {
   debug           = true,    -- DAP support; adapters still download on first <F5>
   keymap          = true,    -- :Longhand keymap: a keymap scheme between Longhand's keys and SETTINGS.keys
   build           = true,    -- <F7> builds; <C-F5> and <F5> build the project first; :Project clean, rebuild, target
+  update_clock    = true,    -- the :Longhand update window shows the time so far; Ctrl+C cancels from Normal mode too
   update_menu     = true,    -- :Longhand update opens a menu: newest release preselected, Tab lists the others
   auto_install    = true,    -- fetch tooling the first time a language is opened
   python_provider = false,   -- only legacy remote plugins need pynvim
@@ -1084,7 +1085,7 @@ do
     rm(tmp)
     vim.fn.mkdir(tmp, "p")
     if own then
-      LC.say(("Downloading Neovim %s (%s) …"):format(tag, asset))
+      LC.say(("Downloading Neovim %s (%s); given up after 20 s without data …"):format(tag, asset))
       local r = Proc.run(Proc.curl("-o", file, url), { text = true })
       if r.code ~= 0 then
         rm(tmp); os.remove(file)
@@ -1180,8 +1181,9 @@ do
   end
   local function ls_remote_tags(url)
     local out, err
-    LC.ls_remote(url, function(o, e) out, err = o, e end)
+    LC.abort = LC.ls_remote(url, function(o, e) out, err = o, e end)   -- Ctrl+C: see "Cancel and undo"
     vim.wait(25000, function() return out ~= nil or err ~= nil end, 50)
+    LC.abort = nil
     if not out then fail(err or ("no answer from " .. url)) end
     return out
   end
@@ -1731,7 +1733,7 @@ do
       end
       return
     end
-    LC.say("Bringing plugins in line with the LOCK (first time: a few minutes) …")
+    LC.say("Bringing plugins in line with the LOCK (first time: a few minutes; 5 at most per plugin) …")
     local code = run_tty(LC.current_exe(), args, env_list(LC.nvim_env()))
     io.write("\n")
     if code ~= 0 then LC.warn("Sync reported problems; start nvim and run :Longhand doctor.") end
@@ -2180,6 +2182,9 @@ do
       once = true,
       callback = function()
         io.write("\n")
+        -- git ls-remote has a process group of its own: Ctrl+C did not reach it.
+        if LC.abort then LC.abort() end
+        if journal and #journal == 0 then LC.say("Cancelled: nothing had been changed yet.") end
         LC.undo("Cancelled.")
         os.exit(130)
       end,
@@ -2368,15 +2373,29 @@ do
   -- `nvim -l init.lua update [vX.Y.Z]`: the same from a terminal. Ctrl+C or an
   -- error puts everything back (see "Cancel and undo").
   function LC.update(o)
-    LC.say("Looking for releases of " .. SETTINGS.repo .. " …")
+    LC.say("Ctrl+C cancels at any point and puts everything back.")
+    LC.say("Looking for releases of " .. SETTINGS.repo .. " (20 s at most) …")
+    begin_journal({})
     local plan = release_plan(o.release)
-    if plan.current then return LC.say("Already on release " .. plan.tag:sub(2) .. ".") end
+    if plan.current then
+      end_journal()
+      return LC.say("Already on release " .. plan.tag:sub(2) .. ".")
+    end
     LC.say(("Release %s → %s"):format(plan.from or "?", plan.to))
     if plan.status == "replace" and not LC.ask(release_question(plan), false) then
+      end_journal()
       return LC.say("Nothing changed.")
     end
     local restore, before_tag = snapshot_files(), LC.current_tag()
-    begin_journal({})
+    -- The Neovim first, with an undo of its own: until it is here nothing else
+    -- has changed, so cancelling the download needs no sync. Undone last.
+    local had_build = lexists(build_dir(plan.new))
+    on_undo("Neovim " .. plan.new, function()
+      if not had_build then rm(build_dir(plan.new)) end
+      rm(joinpath(DIR.opt, ".incoming-" .. plan.new))   -- a download cut short
+      os.remove(joinpath(DIR.opt, nvim_asset()))
+    end)
+    LC.fetch_neovim(plan.new)
     on_undo("the release update", function()
       if before_tag and before_tag ~= LC.current_tag() then LC.set_current(before_tag) end
       restore()   -- init.lua, plugin lock, candidate and pending records
@@ -3301,12 +3320,6 @@ package.preload["longhand.habits"] = function()
   signature_colour()
   vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = signature_colour })
 
-  -- Highlighted lines, for this session: in Normal mode, mm highlights the line
-  -- under the cursor, or clears it if it is highlighted; m<Space> clears every
-  -- highlighted line in the buffer. A count is ignored. Each is an extmark, so
-  -- it follows its line as lines are added or deleted above it; deleting the
-  -- line hides it (invalidate), and undoing the deletion brings it back. mm takes
-  -- the place of mark m; ma, mb and the other marks are as they were.
   -- Colours of Longhand's own highlights, worked out from the colour scheme
   -- rather than written in, so that they keep its look: one of its colours,
   -- darker (on a dark background) or lighter (on a light one), its hue
@@ -3381,6 +3394,12 @@ package.preload["longhand.habits"] = function()
   menu_colour()
   vim.api.nvim_create_autocmd("ColorScheme", { group = habits, callback = menu_colour })
 
+  -- Highlighted lines, for this session: in Normal mode, mm highlights the line
+  -- under the cursor, or clears it if it is highlighted; m<Space> clears every
+  -- highlighted line in the buffer. A count is ignored. Each is an extmark, so
+  -- it follows its line as lines are added or deleted above it; deleting the
+  -- line hides it (invalidate), and undoing the deletion brings it back. mm takes
+  -- the place of mark m; ma, mb and the other marks are as they were.
   local line_marks = vim.api.nvim_create_namespace("longhand_line_marks")
   local function line_marks_colour()
     -- The scheme's TODO yellow as a background (like a changed line in a
@@ -4069,7 +4088,9 @@ package.preload["longhand.provision"] = function()
   -- Open a floating terminal running `cmd`; `on_exit(code)` fires when it ends.
   -- A line it returns (and a log level) is for the user: shown once the window
   -- is closed, since while you are in it "-- TERMINAL --" covers the command line.
-  local function float_term(cmd, title, on_exit, job_opts)
+  -- hint: what Ctrl+C does; the title then shows it with the time so far, and
+  -- Ctrl+C reaches the program from Normal mode too.
+  local function float_term(cmd, title, on_exit, job_opts, hint)
     -- nvim_create_buf(listed, scratch): not in the buffer list, never saved.
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"   -- closing the window also frees the buffer
@@ -4099,12 +4120,34 @@ package.preload["longhand.provision"] = function()
         end
       end)
     end })
+    local job
+    local clock = hint and uv.new_timer()
+    local began = uv.now()
+    local function show_title(state)
+      if not vim.api.nvim_win_is_valid(win) then return end
+      local secs = math.floor((uv.now() - began) / 1000)
+      vim.api.nvim_win_set_config(win, { title_pos = "center",
+        title = (" %s · %d:%02d · %s "):format(title, math.floor(secs / 60), secs % 60, state) })
+    end
+    if clock then
+      for _, mode in ipairs({ "n", "t" }) do
+        vim.keymap.set(mode, "<C-c>", function()
+          hint = "cancelling, please wait"
+          vim.fn.chansend(job, "\3")
+        end, { buf = buf, nowait = true, desc = "Cancel" })
+      end
+      clock:start(0, 1000, vim.schedule_wrap(function() if not clock:is_closing() then show_title(hint) end end))
+    end
     -- jobstart with term = true runs cmd in a terminal inside the current
     -- buffer (the float), so prompts such as sudo's password work there.
-    vim.fn.jobstart(cmd, vim.tbl_extend("force", job_opts or {}, {
+    job = vim.fn.jobstart(cmd, vim.tbl_extend("force", job_opts or {}, {
       term = true,
       on_exit = function(_, code)
         vim.schedule(function()
+          if clock then
+            clock:close()
+            show_title("ended, q closes")
+          end
           -- Neovim closes an ended terminal on any key, but only in Terminal
           -- mode; <Esc> or a mouse click leaves it. So once the program has
           -- ended, q or <Esc> in Normal mode closes the window too, and so does
@@ -4117,6 +4160,7 @@ package.preload["longhand.provision"] = function()
             for _, key in ipairs({ "q", "<Esc>" }) do
               vim.keymap.set("n", key, close, { buf = buf, nowait = true, desc = "Close this window" })
             end
+            if clock then for _, mode in ipairs({ "n", "t" }) do vim.keymap.del(mode, "<C-c>", { buf = buf }) end end
             vim.api.nvim_create_autocmd("WinLeave", { buf = buf, once = true,
               callback = function() vim.schedule(close) end })
           end
@@ -7768,7 +7812,7 @@ package.preload["longhand.commands"] = function()
         io.stdout:write(r.stdout or "", r.stderr or "")
         return notify(done(r.code))
       end
-      Provision.float_term(args, "Longhand update", done)
+      Provision.float_term(args, "Longhand update", done, nil, SETTINGS.update_clock and "Ctrl+C: cancel and undo" or nil)
     end
     if cmd.args == "" and SETTINGS.update_menu and not HEADLESS then return update_menu(start) end
     start(cmd.args)

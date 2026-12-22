@@ -288,6 +288,7 @@ change until `:Longhand pin`.
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }` |
 | `keys` | `{}` | Your own keys: `{ ["search.grep"] = "<leader>rg" }`; `false`: no key ([how](docs/reference.md#your-own-keys)) |
 | `keymap` | `true` | `:Longhand keymap smartcub/longhand-keymaps/vscode`: another set of keys at once ([how](docs/reference.md#keymap-schemes)) |
+| `update_clock` | `true` | The `:Longhand update` window shows the time so far, and `Ctrl+C` cancels it from Normal mode too |
 | `update_menu` | `true` | `:Longhand update` opens a menu of the releases; `false`: straight to the newest ([how](docs/reference.md#generations)) |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |

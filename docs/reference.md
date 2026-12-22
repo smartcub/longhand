@@ -371,8 +371,9 @@ newest, as before 2.1.0; `:Longhand update vX.Y.Z` never shows the menu.
 
 **The `:Longhand update` window.** The update runs in a floating window that names
 the newest release and shows its progress; the editor stays usable meanwhile. Any
-question it asks is answered there. `Ctrl+C` in the window cancels and puts
-everything back as it was. When it ends, the window keeps its full output
+question it asks is answered there. Its title shows the time so far. `Ctrl+C` in
+the window cancels and puts everything back as it was, a half-finished download
+included; so does quitting Nvim while it runs. When it ends, the window keeps its full output
 until you press `q` (or `Esc`, or any key while the cursor still blinks in it)
 or move to another window, and the command line shows the result in one line. If
 GitHub does not answer, it stops after about 20 seconds (a download after
@@ -1388,6 +1389,7 @@ The `SETTINGS` table near the top of `init.lua`:
 | `agents` | `{}` | More agents for that list: `{ { "Qwen Code", "qwen" } }`; a listed name replaces that entry |
 | `keys` | `{}` | Your own keys ([below](#your-own-keys)) |
 | `keymap` | `true` | `:Longhand keymap`: a keymap scheme between Longhand's keys and yours ([below](#keymap-schemes)) |
+| `update_clock` | `true` | The title of the `:Longhand update` window shows the time so far and what `Ctrl+C` does, which then works in Normal mode too; `false`: a plain title, `Ctrl+C` only in Terminal mode |
 | `update_menu` | `true` | `:Longhand update` first opens a menu of the releases, the newest preselected ([Generations](#generations)); `false`: straight to the newest |
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comments ([below](#your-own-snippets-and-doc-comments)) |
 | `github` | `https://github.com` | Mirror prefix for plugins, Mason downloads and portable tools |
