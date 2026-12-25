@@ -77,6 +77,10 @@ $LonghandFile = $MyInvocation.MyCommand.Path
     return ($r -eq '' -or $r -match '^(y|yes)$')
   }
 
+  # On a dead network a download gives up instead of waiting for minutes: the
+  # limits of init.lua's own downloads (longhand.proc), which says why.
+  $CurlLimits = '--retry', '2', '--retry-max-time', '30', '--connect-timeout', '10', '--speed-limit', '1024', '--speed-time', '20'
+
   # Run the installer and wait for it; its exit code is returned. The
   # installer handles Ctrl+C itself: it puts back everything it changed, then
   # exits (init.lua, "Cancel and roll back"). So it is started with
@@ -125,7 +129,7 @@ $LonghandFile = $MyInvocation.MyCommand.Path
       Say "Downloading Longhand from $Base …"
       # The scripts come along so the installer keeps them for :Longhand export.
       foreach ($f in 'init.lua', 'install.sh', 'install.ps1') {
-        & curl.exe -fsSL --retry 2 -o (Join-Path $Here $f) "$Base/$f"
+        & curl.exe -fsSL @CurlLimits -o (Join-Path $Here $f) "$Base/$f"
         if ($LASTEXITCODE -ne 0) { Die "download failed: $Base/$f" }
       }
     }
@@ -230,7 +234,7 @@ $LonghandFile = $MyInvocation.MyCommand.Path
       Say "Downloading Neovim $Tag ($Asset) …"
       # curl.exe rather than Invoke-WebRequest: much faster on PowerShell 5.1,
       # and the same tool init.lua uses later.
-      & curl.exe -fL --retry 2 --progress-bar -o $Zip $Url
+      & curl.exe -fL @CurlLimits --progress-bar -o $Zip $Url
       if ($LASTEXITCODE -ne 0) { Die "download failed: $Url" }
       $Unpacked = Join-Path $Tmp 'nvim'
       New-Item -ItemType Directory -Path $Unpacked | Out-Null
