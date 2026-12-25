@@ -134,7 +134,15 @@ script lists what is missing and stops only for required ones.
 |:--|:--|
 | Ubuntu / Debian | `sudo apt-get install -y` the missing ones of: `git curl tar unzip build-essential python3 python3-venv`, plus `wl-clipboard` or `xclip` in a graphical session |
 | macOS | `xcode-select --install` (git, clang, python3); curl, tar and unzip are part of macOS. Homebrew is not needed |
-| Windows | `winget install -e --id` `Git.Git`, `LLVM.LLVM` (clang) and `Python.Python.3.12`. Python must be on `PATH` (the installer's "Add Python to environment variables") |
+| Windows | `winget install -e --id` `Git.Git`, `BrechtSanders.WinLibs.POSIX.UCRT` (gcc) and `Python.Python.3.12`. Python must be on `PATH` (the installer's "Add Python to environment variables") |
+
+**The compiler on Windows** is Visual Studio's C++ tools if you have them,
+otherwise a 64-bit MinGW gcc: yours, or
+[WinLibs](https://winlibs.com) (about 270 MB to download, 950 MB on disk; it also
+brings cmake, ninja and gdb). LLVM's clang alone is not enough: it has no C
+headers. Longhand sets `CC` only while it builds parsers, and leaves a `CC` of
+your own alone. On Windows arm64 parsers cannot be built yet: colours come from
+regular expressions there.
 
 Neovim itself is downloaded for you: the official release from
 <https://github.com/neovim/neovim/releases>. On Linux it needs a recent glibc
@@ -1591,6 +1599,7 @@ Start with **`:Longhand doctor`**. Then:
 | A language tool's new version misbehaves | `:Longhand doctor` shows the installed version; `:MasonInstall name@version` installs an older one |
 | A finder key (`f`, `r`, `g`, `<C-p>` …) says “fzf could not be downloaded” | The finders need the `fzf` program. Check the network and press the key again, or install `fzf` with your package manager |
 | No syntax colours after a switch or update | Parsers are rebuilt for the new Neovim on the next start; this needs a C compiler. `:Longhand sync` retries |
+| Windows: no syntax colours, and `:messages` says `"cl.exe" … program not found` | No usable C compiler. `:Longhand doctor` shows the command that installs one; then open a new terminal and the file again ([Requirements](#requirements)) |
 | C/C++: `'x.h' file not found` on a project header, then `Unknown type name` | clangd has no `compile_commands.json` and does not know the include directories ([`compile_commands.json`](#compile_commandsjson-for-cc)) |
 | `Cannot find module 'react'`, `Import "requests" could not be resolved` | The project's dependencies are not installed where the language server looks ([When the language server cannot find your code](#when-the-language-server-cannot-find-your-code)) |
 | clangd offers a wrong `#include` fix (`<complex.h>` for `EXIT_SUCCESS`), or warns that it is older than 20 | clangd before 20 has such bugs. `:Longhand doctor` shows which one runs; remove the system's (`sudo apt remove clangd`) so Mason installs a current one, or install 20+ from apt.llvm.org. Check an `Include <…>` fix against the compiler's message before taking it |

@@ -27,7 +27,9 @@
    1. Reads the pinned Neovim version from init.lua's LOCK block.
    2. Installs the missing system packages with winget, after asking:
         Git.Git            git (required: plugins)
-        LLVM.LLVM          clang, for Tree-sitter parsers
+        BrechtSanders.WinLibs.POSIX.UCRT
+                           gcc, for Tree-sitter parsers (x64, and only without
+                           Visual Studio's C++ tools)
         Python.Python.3.12 Python with venv, for Mason's Python-based tools
       curl.exe and tar.exe ship with Windows 10 (1803) and later.
    3. Downloads that exact Neovim release into the temporary folder
@@ -147,9 +149,20 @@ $LonghandFile = $MyInvocation.MyCommand.Path
 
     # --- 2. System packages --------------------------------------------------
     # The same list init.lua's installer checks (check_system).
-    # winget's LLVM leaves clang off PATH; init.lua looks in this folder itself.
-    $LlvmBin = Join-Path $env:ProgramFiles 'LLVM\bin'
-    function Have-CC { (Have clang) -or (Have gcc) -or (Have cl) -or (Test-Path (Join-Path $LlvmBin 'clang.exe')) }
+    # What can build parsers: whatever CC names, Visual Studio's C++ tools, or a
+    # 64-bit MinGW gcc. LLVM's clang alone cannot: it has no C headers. The
+    # reasons are in init.lua, at Platform.WINLIBS.
+    $WinLibs = 'BrechtSanders.WinLibs.POSIX.UCRT'
+    function Have-CC {
+      if ($env:CC -or (Have cl)) { return $true }
+      $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+      if ((Test-Path $vswhere) -and (& $vswhere -latest -products * -property installationPath `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64)) { return $true }
+      $gcc = @(Get-Command gcc -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }) +
+             @(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\${WinLibs}_*\mingw64\bin\gcc.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+      foreach ($g in $gcc) { if ((& $g -dumpmachine) -like 'x86_64-w64-*') { return $true } }
+      return $false
+    }
     # Windows ships a "python.exe" stub that only opens the Microsoft Store, so
     # test that Python really runs and has venv, not merely that it is on PATH.
     # python3 or python, as init.lua and Mason look for them; the `py`
@@ -166,9 +179,12 @@ $LonghandFile = $MyInvocation.MyCommand.Path
 
     $packages = @(
       @{ Name = 'git';           Id = 'Git.Git';            Test = { Have git };  Required = $true },
-      @{ Name = 'a C compiler';  Id = 'LLVM.LLVM';          Test = { Have-CC };   Required = $false },
       @{ Name = 'Python (venv)'; Id = 'Python.Python.3.12'; Test = { Have-Venv }; Required = $false }
     )
+    # WinLibs builds for x64 only.
+    if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') {
+      $packages += @{ Name = 'a C compiler'; Id = $WinLibs; Test = { Have-CC }; Required = $false }
+    }
     foreach ($tool in 'curl.exe', 'tar.exe') {
       if (-not (Have $tool)) { Die "$tool is missing; it ships with Windows 10 1803 and later" }
     }
