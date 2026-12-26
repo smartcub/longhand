@@ -646,10 +646,6 @@ end
 -- calls again to point every helper at the real application name.
 local DIR, FILE = {}, {}
 Platform.BIN_DIR = joinpath(HOME, ".local", "bin")
--- Windows: winget's LLVM package installs clang here but does not add it to
--- PATH. The sandbox (section 4) adds it for this Neovim only; the installer's
--- compiler check looks here too. install.ps1 uses the same path.
-Platform.LLVM_BIN = IS_WIN and joinpath(vim.env.ProgramFiles or "C:/Program Files", "LLVM", "bin") or nil
 -- Platform.ENTRY, set by relocate(): the command entry, a link on Unix, a
 -- user PATH entry on Windows.
 
@@ -707,13 +703,30 @@ function Platform.read_records(file)
   return out
 end
 
+-- Print text on stdout, or on stderr (fd 2), at once. A Windows console reads
+-- plain bytes in its own code page (936 on a Chinese Windows), where UTF-8
+-- comes out garbled; libuv's terminal handle writes to it in Unicode.
+do
+  local console = {}
+  function Platform.print(text, fd)
+    fd = fd or 1
+    if IS_WIN and console[fd] == nil then
+      console[fd] = uv.guess_handle(fd) == "tty" and uv.new_tty(fd, false) or false
+    end
+    if console[fd] and console[fd]:try_write(text) then return end
+    local stream = fd == 2 and io.stderr or io.stdout
+    stream:write(text)
+    stream:flush()
+  end
+end
+
 -- A message for the user. Without a UI (a script, or a headless editor such
 -- as :Longhand sync in its window) it is written to stdout at once, one line each,
 -- so it keeps its place among other output (lazy.nvim's task lines);
 -- vim.notify would hold its line open until the next message.
 local function notify(msg, level)
   if HEADLESS then
-    io.write((level or 0) >= vim.log.levels.WARN and "!!  " or "==> ", msg, "\n")
+    Platform.print(((level or 0) >= vim.log.levels.WARN and "!!  " or "==> ") .. msg .. "\n")
     return
   end
   vim.schedule(function()
@@ -790,6 +803,79 @@ package.preload["longhand.proc"] = function()
   return { run = run, start = start, run_then = run_then, curl = curl, NULL_DEV = IS_WIN and "NUL" or "/dev/null" }
 end
 local Proc = require("longhand.proc")
+
+-- The C compiler that builds Tree-sitter's parsers. On Linux and macOS any cc
+-- on PATH does. On Windows `tree-sitter build` finds Visual Studio by itself
+-- (cl.exe need not be on PATH) and tries another compiler only when CC names
+-- it; clang from winget's LLVM is of no use alone, having neither C headers
+-- nor libraries. So without Visual Studio it is a MinGW gcc: yours, or winget's
+-- WinLibs (x64 only). install.ps1 makes the same check.
+Platform.WINLIBS = "BrechtSanders.WinLibs.POSIX.UCRT"
+Platform.MINGW = (Platform.ARCH == "arm64" and "aarch64" or "x86_64") .. "-w64-"   -- what such a gcc builds for
+do
+  local msvc, gcc
+
+  -- The bin directory of winget's WinLibs, or nil. winget puts it on the user
+  -- PATH, which programs started before that do not see.
+  function Platform.winlibs_bin()
+    local packages = joinpath(vim.env.LOCALAPPDATA or "", "Microsoft/WinGet/Packages")
+    for name in vim.fs.dir(packages) do   -- "<id>_<source>"
+      local bin = joinpath(packages, name, "mingw64/bin")
+      if vim.startswith(name, Platform.WINLIBS .. "_") and exe(joinpath(bin, "gcc.exe")) then return bin end
+    end
+  end
+
+  function Platform.has_msvc()
+    if msvc == nil then
+      msvc = exe("cl")
+      local vswhere = joinpath(vim.env["ProgramFiles(x86)"] or "C:/Program Files (x86)",
+        "Microsoft Visual Studio/Installer/vswhere.exe")   -- Microsoft's fixed place for it
+      if not msvc and exe(vswhere) then
+        local found = Proc.run({ vswhere, "-latest", "-products", "*", "-property", "installationPath",
+          "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" }, { text = true })
+        msvc = found.code == 0 and vim.trim(found.stdout) ~= ""
+      end
+    end
+    return msvc
+  end
+
+  -- Full path of the gcc to use, or nil. A 32-bit or Cygwin one builds
+  -- parsers this Neovim cannot load, so each one is asked what it builds for.
+  function Platform.mingw_gcc()
+    local bin = not gcc and Platform.winlibs_bin()
+    for _, path in ipairs(gcc and {} or { vim.fn.exepath("gcc"), bin and joinpath(bin, "gcc.exe") or "" }) do
+      if path ~= "" and vim.startswith(Proc.run({ path, "-dumpmachine" }, { text = true }).stdout, Platform.MINGW) then
+        gcc = path
+        break
+      end
+    end
+    return gcc
+  end
+
+  function Platform.have_cc()
+    if IS_WIN then return vim.env.CC ~= nil or Platform.has_msvc() or Platform.mingw_gcc() ~= nil end
+    return exe("cc") or exe("gcc") or exe("clang")
+  end
+
+  -- The environment while parsers are built; call the function it returns
+  -- when done. The tree-sitter CLI keeps a lock directory under
+  -- $XDG_CACHE_HOME, so that points into the sandbox; CC names the gcc, where
+  -- one is needed and you set none. Builds can overlap: the first one sets
+  -- the environment, the last one to finish puts yours back.
+  local building, saved = 0, nil
+  function Platform.parser_env()
+    if building == 0 then
+      saved = { XDG_CACHE_HOME = vim.env.XDG_CACHE_HOME, CC = vim.env.CC }
+      vim.env.XDG_CACHE_HOME = DIR.xdg
+      if IS_WIN and not saved.CC and not Platform.has_msvc() then vim.env.CC = Platform.mingw_gcc() end
+    end
+    building = building + 1
+    return function()
+      building = building - 1
+      if building == 0 then vim.env.XDG_CACHE_HOME, vim.env.CC = saved.XDG_CACHE_HOME, saved.CC end
+    end
+  end
+end
 
 -- Files: read, write (atomically where a half-written file would hurt), move,
 -- remove, links. Section 3 and the editor both use these; a failure raises
@@ -929,14 +1015,14 @@ do
   function LC.say(msg)
     log_line("==> " .. msg)
     -- Script mode has no UI: plain stdout, flushed so the line shows at once.
-    if Platform.SCRIPT then io.write("==> ", msg, "\n"); io.flush(); return end
+    if Platform.SCRIPT then Platform.print("==> " .. msg .. "\n"); return end
     -- In the editor these steps block (downloads), so show them right away.
     vim.api.nvim_echo({ { msg } }, true, {})
     if not HEADLESS then vim.cmd.redraw() end
   end
   function LC.warn(msg)
     log_line("!!  " .. msg)
-    if Platform.SCRIPT then io.write("!!  ", msg, "\n"); io.flush() else notify(msg, vim.log.levels.WARN) end
+    if Platform.SCRIPT then Platform.print("!!  " .. msg .. "\n") else notify(msg, vim.log.levels.WARN) end
   end
   -- A failure stops the operation; script mode prints it and exits 1, the
   -- editor shows it as an error. error(msg, 0) keeps file:line out of it.
@@ -970,8 +1056,7 @@ do
     if not Platform.SCRIPT then
       return vim.fn.confirm(question, "&Yes\n&No", default_yes and 1 or 2) == 1
     end
-    io.write(question, default_yes and " [Y/n] " or " [y/N] ")
-    io.flush()
+    Platform.print(question .. (default_yes and " [Y/n] " or " [y/N] "))
     local reply = read_line()
     if reply == nil or vim.trim(reply) == "" then return default_yes end
     return reply:match("^%s*[yY]") ~= nil
@@ -1077,13 +1162,29 @@ do
   LC.build_dir, LC.build_exe = build_dir, build_exe
 
   -- Does this binary run, and is it the version we expect?
-  local function build_works(bin, tag)
-    if vim.fn.executable(bin) ~= 1 then return false end
+  -- `--version` works without the runtime files, so those are looked for too:
+  -- before 2.3.2 an uninstall on Windows could leave a build of bin/ alone.
+  local function build_works(dir, tag)
+    local bin = build_exe(dir)
+    if vim.fn.executable(bin) ~= 1 or not uv.fs_stat(joinpath(dir, "share/nvim/runtime/filetype.lua")) then return false end
     local r = Proc.run({ bin, "--clean", "--headless", "--version" },
       { text = true, env = { NVIM_APPNAME = "longhand-probe" } })
     local v = (r.stdout or ""):match("NVIM (v%d+%.%d+%.%d+)")
     rm(Platform.nvim_dirs("longhand-probe").state)   -- every Neovim start leaves an empty log directory
     return r.code == 0 and (tag == nil or v == tag)
+  end
+
+  -- Delete a build, all of it or nothing. Windows does not delete a program
+  -- that runs, so nvim.exe goes first: while it cannot, the rest stays too.
+  -- wait_ms: how long to let a Neovim that is closing finish. False: still there.
+  local function remove_build(dir, wait_ms)
+    local bin = build_exe(dir)
+    local gone = vim.wait(wait_ms or 0, function()
+      uv.fs_unlink(bin)
+      return not lexists(bin)
+    end, 100)
+    if gone then rm(dir) end
+    return gone and not lexists(dir)
   end
 
   -- Download a release into DIR.opt/nvim-<tag>. It is unpacked beside the
@@ -1094,7 +1195,7 @@ do
   -- wrong archive is still caught: the version check below rejects it.
   function LC.fetch_neovim(tag)
     local dest = build_dir(tag)
-    if build_works(build_exe(dest), tag) then return dest end
+    if build_works(dest, tag) then return dest end
     local asset = nvim_asset()
     local url = ("%s/%s/%s"):format(SETTINGS.neovim_releases, tag, asset)
     local tmp, file = joinpath(DIR.opt, ".incoming-" .. tag), joinpath(DIR.opt, asset)
@@ -1116,8 +1217,11 @@ do
     if own then os.remove(file) end
     if r.code ~= 0 then rm(tmp); fail("unpacking " .. asset .. " failed: " .. vim.trim(r.stderr or "")) end
     if OS == "mac" then Proc.run({ "xattr", "-cr", tmp }) end   -- Gatekeeper's quarantine flag
-    if not build_works(build_exe(tmp), tag) then rm(tmp); fail("the downloaded Neovim " .. tag .. " does not run here") end
-    rm(dest)
+    if not build_works(tmp, tag) then rm(tmp); fail("the downloaded Neovim " .. tag .. " does not run here") end
+    if lexists(dest) and not remove_build(dest) then
+      rm(tmp)
+      fail(("%s is damaged, and a running Neovim keeps it from being replaced; close every Neovim and try again"):format(dest))
+    end
     mv(tmp, dest)
     return dest
   end
@@ -1147,7 +1251,7 @@ do
     if not is_dir(DIR.opt) then return end
     for name in vim.fs.dir(DIR.opt) do
       local tag = name:match("^nvim%-(v[%d.]+)$")
-      if (tag and not keep[tag]) or name:match("^%.incoming") then pcall(rm, joinpath(DIR.opt, name)) end
+      if (tag and not keep[tag]) or name:match("^%.incoming") then remove_build(joinpath(DIR.opt, name)) end
     end
   end
 
@@ -1639,12 +1743,11 @@ do
       local ok_ts, nts = pcall(require, "nvim-treesitter")
       if parsers and ok_ts and #nts.get_installed("parsers") > 0 then
         jobs[#jobs + 1] = function(cb)
-          local saved_cache = vim.env.XDG_CACHE_HOME
-          vim.env.XDG_CACHE_HOME = DIR.xdg
+          local restore_env = Platform.parser_env()
           -- nvim-treesitter's update returns a task; :await(cb) calls back when
           -- it ends (err is nil on success).
           nts.update():await(Provision.main(function(e)
-            vim.env.XDG_CACHE_HOME = saved_cache
+            restore_env()
             cb(not e, e and ("parsers: " .. tostring(e)) or nil)
           end))
         end
@@ -1762,15 +1865,11 @@ do
     end
     LC.say("Bringing plugins in line with the LOCK (first time: a few minutes; 5 at most per plugin) …")
     local code = run_tty(LC.current_exe(), args, env_list(LC.nvim_env()))
-    io.write("\n")
+    Platform.print("\n")
     if code ~= 0 then LC.warn("Sync reported problems; start nvim and run :Longhand doctor.") end
   end
 
   -- System prerequisites (installer) ------------------------------------------------------
-  local function have_cc()
-    return exe("cc") or exe("gcc") or exe("clang") or exe("cl")
-      or (Platform.LLVM_BIN ~= nil and exe(joinpath(Platform.LLVM_BIN, "clang.exe")))   -- winget's LLVM, off PATH
-  end
   local function python() return exe("python3") and "python3" or (exe("python") and "python") or nil end
   local function have_venv()
     local py = python()
@@ -1783,7 +1882,8 @@ do
       { "curl", function() return exe("curl") end, true, apt = "curl" },
       { "tar", function() return exe("tar") end, true, apt = "tar" },
       { "unzip", function() return IS_WIN or exe("unzip") end, false, apt = "unzip" },
-      { "a C compiler", have_cc, false, apt = "build-essential", win = "LLVM.LLVM", mac = true },
+      { "a C compiler", Platform.have_cc, false, apt = "build-essential", mac = true,
+        win = Platform.ARCH == "x64" and Platform.WINLIBS or nil },
       { "python3 with venv", have_venv, false, apt = python() and "python3-venv" or "python3 python3-venv",
         win = "Python.Python.3.12" },
     }
@@ -2208,7 +2308,7 @@ do
     cancel_hook = vim.api.nvim_create_autocmd("VimLeavePre", {
       once = true,
       callback = function()
-        io.write("\n")
+        Platform.print("\n")
         -- git ls-remote has a process group of its own: Ctrl+C did not reach it.
         if LC.abort then LC.abort() end
         if journal and #journal == 0 then LC.say("Cancelled: nothing had been changed yet.") end
@@ -2446,10 +2546,9 @@ do
     local width = 0
     for _, l in ipairs(lines) do width = math.max(width, #l) end
     local bar = ("#"):rep(width + 6)
-    io.write("\n", red, bar, "\n")
-    for _, l in ipairs(lines) do io.write("#  ", l, (" "):rep(width - #l), "  #\n") end
-    io.write(bar, off, "\n\n")
-    io.flush()
+    Platform.print("\n" .. red .. bar .. "\n")
+    for _, l in ipairs(lines) do Platform.print("#  " .. l .. (" "):rep(width - #l) .. "  #\n") end
+    Platform.print(bar .. off .. "\n\n")
   end
 
   -- Install ---------------------------------------------------------------------------------
@@ -2731,7 +2830,15 @@ do
     end
 
     -- 6. Our Neovim, then empty parents created by the install.
-    pcall(rm, DIR.opt)
+    local in_use = false
+    for name in vim.fs.dir(DIR.opt) do
+      local dir = joinpath(DIR.opt, name)
+      if name:match("^nvim%-v") and not remove_build(dir, 10000) then
+        in_use = true
+        LC.warn(dir .. " is in use by a running Neovim and was kept; close it, then delete that folder.")
+      end
+    end
+    if not in_use then pcall(rm, DIR.opt) end
     for _, d in pairs(Platform.nvim_dirs("longhand-uninstall")) do pcall(rm, d) end   -- this process's own log
     local dirs = M["created-dir"] or {}
     table.sort(dirs, function(a, b) return #a > #b end)
@@ -2873,13 +2980,13 @@ full path, so an older `nvim` earlier on PATH plays no part (Windows:
       local log = LC.uninstall_handoff(keep, false)   -- Unix: runs here and exits
       LC.say("Uninstalling in the background (Windows cannot delete a running Neovim); log: " .. log)
     elseif o.cmd == nil or o.cmd == "help" or o.cmd == "--help" or o.cmd == "-h" then
-      io.write(HELP)
+      Platform.print(HELP)
     else
       LC.fail("unknown command '" .. o.cmd .. "' (see: nvim -l init.lua help)")
     end
   end)
   if not ok then
-    io.stderr:write("xx  ", tostring(err), "\n")
+    Platform.print("xx  " .. tostring(err) .. "\n", 2)
     if LC.log then
       local f = io.open(LC.log, "a")
       if f then f:write("xx  ", tostring(err), "\n"); f:close() end
@@ -2936,10 +3043,9 @@ end
 
 path_add(DIR.bin)   -- appended: a tool you installed yourself always wins
 
--- Windows: winget's LLVM leaves clang off PATH (see LLVM_BIN). Parsers and
--- other C builds need a compiler, so add it for this Neovim only, and only
--- when no compiler is reachable already.
-if Platform.LLVM_BIN and not (exe("clang") or exe("gcc") or exe("cl")) then path_add(Platform.LLVM_BIN) end
+-- Windows: winget's WinLibs, when the PATH this Neovim got has no gcc yet (see
+-- winlibs_bin). clangd and the run keys look for it there.
+if IS_WIN and not exe("gcc") then path_add(Platform.winlibs_bin()) end
 
 -- ============================================================================
 -- 5. Editor options — display, editing, indentation, clipboard
@@ -4085,8 +4191,12 @@ package.preload["longhand.provision"] = function()
   local SYSDEPS = {
     cc = {
       what = "a C compiler (Tree-sitter builds its parsers with it)",
-      ok = function() return exe("cc") or exe("gcc") or exe("clang") or exe("cl") end,
-      apt = "build-essential", mac = "xcode-select --install", win = "winget install -e --id LLVM.LLVM",
+      ok = function()
+        if IS_WIN and not exe("gcc") then path_add(Platform.winlibs_bin()) end   -- installed just now
+        return Platform.have_cc()
+      end,
+      apt = "build-essential", mac = "xcode-select --install",
+      win = Platform.ARCH == "x64" and "winget install -e --id " .. Platform.WINLIBS or nil,
     },
     git = {
       what = "git", ok = function() return exe("git") end,
@@ -4228,7 +4338,7 @@ package.preload["longhand.provision"] = function()
         if idx == 1 then
           float_term(cmd, "Installing " .. key, function(code)
             if code == 0 and dep:ok() then
-              Platform.record("system-packages.tsv", OS, dep.apt or key, cmd)
+              Platform.record("system-packages.tsv", OS, IS_WIN and cmd:match("%S+$") or dep.apt or key, cmd)
               done(true)
               return "Installed " .. dep.what .. "."
             else
@@ -4592,12 +4702,9 @@ package.preload["longhand.provision"] = function()
         if not cli_ok then return cb(false, "parsers: " .. tostring(cli_why)) end
         once("parsers:" .. table.concat(missing, ","), function(done)
           busy("parsers", true)
-          -- The tree-sitter CLI keeps a lock directory under $XDG_CACHE_HOME;
-          -- point it into the sandbox while it runs.
-          local saved_cache = vim.env.XDG_CACHE_HOME
-          vim.env.XDG_CACHE_HOME = DIR.xdg
+          local restore_env = Platform.parser_env()
           nts.install(missing):await(main(function(err, success)
-            vim.env.XDG_CACHE_HOME = saved_cache
+            restore_env()
             busy("parsers", false)
             if not err and success ~= false then return done(true) end
             done(false, "parsers: " .. (err and tostring(err) or "download or build failed (details in :messages)"))
@@ -4857,10 +4964,9 @@ package.preload["longhand.provision"] = function()
       if not cc_ok then return cb(false, why) end
       once("parsers:rebuild", function(done)
         busy("parsers", true)
-        local saved_cache = vim.env.XDG_CACHE_HOME
-        vim.env.XDG_CACHE_HOME = DIR.xdg
+        local restore_env = Platform.parser_env()
         nts.install(list, { force = true }):await(main(function(err)
-          vim.env.XDG_CACHE_HOME = saved_cache
+          restore_env()
           busy("parsers", false)
           done(not err, err and tostring(err) or nil)
         end))
@@ -4978,7 +5084,15 @@ package.preload["longhand.lsp"] = function()
     filetypes = { "c", "cpp", "objc", "objcpp", "cuda" },
     -- clangd stores the index of system headers under $XDG_CACHE_HOME.
     cmd_env = { XDG_CACHE_HOME = DIR.xdg },
-    before_init = function(_, config) clangd_link_cache(config.root_dir) end,
+    before_init = function(params, config)
+      clangd_link_cache(config.root_dir)
+      -- For files no compile_commands.json covers. On Windows clangd looks for
+      -- Visual Studio's headers; without it, point it at those of the gcc on PATH.
+      if IS_WIN and not Platform.has_msvc() and Platform.mingw_gcc() then
+        params.initializationOptions = vim.tbl_extend("keep", params.initializationOptions or {},
+          { fallbackFlags = { "--target=" .. Platform.MINGW .. "mingw32" } })
+      end
+    end,
   })
 
   vim.lsp.config("basedpyright", {

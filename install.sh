@@ -114,6 +114,10 @@ trap 'rm -rf "$TMP"' EXIT
 # TERM, HUP (terminal closed), PIPE (output piped into something that quit).
 trap 'exit 130' INT TERM HUP PIPE
 
+# On a dead network a download gives up instead of waiting for minutes: the
+# limits of init.lua's own downloads (longhand.proc), which says why.
+CURL_LIMITS="--retry 2 --retry-max-time 30 --connect-timeout 10 --speed-limit 1024 --speed-time 20"
+
 # --- 0. Where init.lua comes from ------------------------------------------------
 # Run as a file (sh install.sh), $0 is this script's path and init.lua must be
 # beside it. Piped from curl, $0 is just "sh": there is no "beside", so fetch
@@ -131,7 +135,7 @@ else
   say "Downloading Longhand from $BASE …"
   # The scripts come along so the installer keeps them for :Longhand export.
   for f in init.lua install.sh install.ps1; do
-    curl -fsSL --retry 2 -o "$HERE/$f" "$BASE/$f" || die "download failed: $BASE/$f"
+    curl -fsSL $CURL_LIMITS -o "$HERE/$f" "$BASE/$f" || die "download failed: $BASE/$f"
   done
 fi
 INIT="$HERE/init.lua"
@@ -236,8 +240,10 @@ fi
 # Already installed (a re-run, or importing a new init.lua): the pinned build
 # init.lua keeps in ~/.local/opt/longhand is the right one, so use it and
 # download nothing. The path must match DIR.opt in init.lua (section 2).
-INSTALLED="$HOME/.local/opt/longhand/nvim-$TAG/bin/nvim"
-if [ -x "$INSTALLED" ]; then
+# Without its runtime files it is damaged: download it again.
+BUILD="$HOME/.local/opt/longhand/nvim-$TAG"
+INSTALLED="$BUILD/bin/nvim"
+if [ -x "$INSTALLED" ] && [ -f "$BUILD/share/nvim/runtime/filetype.lua" ]; then
   say "Neovim $TAG is already installed; using it."
   set +e
   "$INSTALLED" -l "$INIT" install "$@" <"$TTY"
@@ -248,7 +254,7 @@ fi
 
 URL="$RELEASES/$TAG/$ASSET"
 say "Downloading Neovim $TAG ($ASSET) …"
-curl -fL --retry 2 --progress-bar -o "$TMP/$ASSET" "$URL" || die "download failed: $URL"
+curl -fL $CURL_LIMITS --progress-bar -o "$TMP/$ASSET" "$URL" || die "download failed: $URL"
 mkdir "$TMP/nvim"
 tar -xzf "$TMP/$ASSET" -C "$TMP/nvim" --strip-components=1 || die "unpacking $ASSET failed"
 # (No Gatekeeper step on macOS: only browser downloads get the quarantine
