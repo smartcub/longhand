@@ -240,8 +240,10 @@ fi
 # Already installed (a re-run, or importing a new init.lua): the pinned build
 # init.lua keeps in ~/.local/opt/longhand is the right one, so use it and
 # download nothing. The path must match DIR.opt in init.lua (section 2).
-INSTALLED="$HOME/.local/opt/longhand/nvim-$TAG/bin/nvim"
-if [ -x "$INSTALLED" ]; then
+# Without its runtime files it is damaged: download it again.
+BUILD="$HOME/.local/opt/longhand/nvim-$TAG"
+INSTALLED="$BUILD/bin/nvim"
+if [ -x "$INSTALLED" ] && [ -f "$BUILD/share/nvim/runtime/filetype.lua" ]; then
   say "Neovim $TAG is already installed; using it."
   set +e
   "$INSTALLED" -l "$INIT" install "$@" <"$TTY"

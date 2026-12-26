@@ -170,13 +170,12 @@ $LonghandFile = $MyInvocation.MyCommand.Path
     # Windows ships a "python.exe" stub that only opens the Microsoft Store, so
     # test that Python really runs and has venv, not merely that it is on PATH.
     # python3 or python, as init.lua and Mason look for them; the `py`
-    # launcher alone does not count, because Mason never calls it.
+    # launcher alone does not count, because Mason never calls it. All of them
+    # are tried: the stub may come before a real Python on PATH.
     function Have-Venv {
-      foreach ($py in 'python3', 'python') {
-        if (Have $py) {
-          & $py -c 'import ensurepip, venv' 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { return $true }
-        }
+      foreach ($py in @(Get-Command python3, python -CommandType Application -All -ErrorAction SilentlyContinue)) {
+        & $py.Source -c 'import ensurepip, venv' 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
       }
       return $false
     }
@@ -224,8 +223,10 @@ $LonghandFile = $MyInvocation.MyCommand.Path
     # Already installed (a re-run, or importing a new init.lua): use the pinned
     # build init.lua keeps, and download nothing. The path must match DIR.opt
     # in init.lua (section 2).
-    $Installed = Join-Path $env:LOCALAPPDATA "longhand\nvim-$Tag\bin\nvim.exe"
-    if (Test-Path $Installed) {
+    # Without its runtime files it is what an interrupted uninstall left behind.
+    $Build = Join-Path $env:LOCALAPPDATA "longhand\nvim-$Tag"
+    $Installed = Join-Path $Build 'bin\nvim.exe'
+    if ((Test-Path $Installed) -and (Test-Path (Join-Path $Build 'share\nvim\runtime\filetype.lua'))) {
       Say "Neovim $Tag is already installed; using it."
       $code = Invoke-Installer $Installed (@('-l', $Init, 'install') + $Opts)
     } else {
