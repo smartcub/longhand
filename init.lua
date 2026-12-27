@@ -1938,13 +1938,55 @@ do
   end
 
   -- The `nvim` command -------------------------------------------------------------------
-  local function ps(cmd)
-    return Proc.run({ "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd }, { text = true })
+  -- Windows keeps the user PATH in the registry. PowerShell prints in the
+  -- system's code page (936 on a Chinese Windows), and a directory named in
+  -- Chinese does not survive that, so your PATH never passes through here:
+  -- the script edits it in place, touches no entry but ours, and answers with
+  -- one word. Ours reaches it as an environment variable, which needs no quoting.
+  local EDIT_USER_PATH = [[
+$ErrorActionPreference = 'Stop'
+try {
+  $ours = $env:LONGHAND_ENTRY
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+  $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+  if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }
+  if (@('String', 'ExpandString') -notcontains [string]$kind) { throw 'Path is not text' }
+  $old = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  $others = @($old.Split(';') | Where-Object {
+    [Environment]::ExpandEnvironmentVariables($_).Trim().Replace('/', '\').TrimEnd('\') -ne $ours })
+  $found = $others.Count -ne $old.Split(';').Count
+  if ($env:LONGHAND_EDIT -eq 'add') { $change = -not $found; $new = $ours; if ($old) { $new = $ours + ';' + $old } }
+  else { $change = $found; $new = $others -join ';' }
+  if ($change) {
+    if ($new) { $key.SetValue('Path', $new, $kind) } else { $key.DeleteValue('Path') }
+  }
+  $key.Close()
+} catch { [Console]::Out.Write('failed ' + $_.Exception.GetType().Name); exit 1 }
+if ($change) {
+  [Console]::Out.Write('changed')
+  # Tells running programs, so that new terminals see it: .NET does so after
+  # any change of a user variable, also when it deletes one that is not there.
+  [Environment]::SetEnvironmentVariable('LONGHAND_ENTRY', $null, 'User')
+} else { [Console]::Out.Write('unchanged') }
+]]
+  local function ps(cmd, env)
+    return Proc.run({ "powershell", "-NoProfile", "-NonInteractive", "-Command", cmd }, { text = true, env = env })
   end
-  local function win_path(scope) return vim.trim(ps(("[Environment]::GetEnvironmentVariable('Path','%s')"):format(scope)).stdout or "") end
-  local function win_path_set(value)
-    ps(("[Environment]::SetEnvironmentVariable('Path','%s','User')"):format((value:gsub("'", "''"))))
+  -- edit: "add" (in front) or "remove". Returns whether PATH was changed, or
+  -- nil and the reason.
+  local function edit_user_path(edit, dir)
+    local r = ps(EDIT_USER_PATH, { LONGHAND_EDIT = edit, LONGHAND_ENTRY = dir })
+    local word = r.stdout:match("^%a+")
+    if word == "changed" or word == "unchanged" then return word == "changed" end
+    return nil, r.stdout:match("^failed (%w+)") or ("PowerShell exit code %d"):format(r.code)
   end
+  -- The system PATH, as base64 of UTF-8 for the same reason.
+  local function system_path()
+    local r = ps("[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Environment]::GetEnvironmentVariable('Path', 'Machine')))")
+    local ok, text = pcall(vim.base64.decode, vim.trim(r.stdout))
+    return ok and text or ""
+  end
+
   -- The line added to a shell's startup file when ~/.local/bin is not on its
   -- PATH. It adds the directory only when it is missing, so a file read twice
   -- (bash's ~/.profile sourcing ~/.bashrc) or a PATH that already has it is
@@ -2061,12 +2103,13 @@ do
     local function note(level, text) notes[#notes + 1] = { level, text } end
     if IS_WIN then
       local entry = Platform.ENTRY:gsub("/", "\\")
-      local user = win_path("User")
-      if not vim.iter(vim.split(user, ";", { plain = true })):any(function(d) return same_path(d, entry) end) then
-        win_path_set(entry .. (user ~= "" and (";" .. user) or ""))
-        pending[#pending + 1] = { "install.tsv", "user-path", entry }
+      local changed, why = edit_user_path("add", entry)
+      if changed then pending[#pending + 1] = { "install.tsv", "user-path", entry } end
+      if changed == nil then
+        note("warn", ("The user PATH could not be changed (%s). Add this directory to it yourself:"):format(why))
+        note("warn", "  " .. entry)
       end
-      local other = shadowing(win_path("Machine"), entry)
+      local other = shadowing(system_path(), entry)
       if other then
         note("warn", ("%s comes first on the system PATH, so `nvim` would start it instead of Longhand."):format(other))
         -- Windows searches the system PATH before the user PATH, and changing
@@ -2132,9 +2175,10 @@ do
   local function undo_entry(M)
     if IS_WIN then
       for _, entry in ipairs(M["user-path"] or {}) do
-        local keep = vim.tbl_filter(function(d) return d ~= "" and not same_path(d, entry) end,
-          vim.split(win_path("User"), ";", { plain = true }))
-        win_path_set(table.concat(keep, ";"))
+        local changed, why = edit_user_path("remove", entry)
+        if changed == nil then
+          LC.warn(("The user PATH could not be changed (%s). Take this directory out of it yourself: %s"):format(why, entry))
+        end
       end
       return
     end
