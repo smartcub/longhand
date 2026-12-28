@@ -236,6 +236,9 @@ own computer, not the server.
 - If `<C-h>` / `<C-l>` do not move between windows, the terminal keeps them
   for itself: `<C-Left>` / `<C-Right>` do the same
   ([Keymaps](#keymaps)).
+- If `<C-Space>` does not open the completion menu, something takes it before
+  Neovim: the switch between input methods (Windows, macOS) or a hotkey of the
+  terminal (Tabby's "Toggle window"). `<C-n>` opens the menu too.
 - **Windows**: use Windows Terminal. In the old console (conhost) the
   installer's warnings are not shown in red.
 - **Tabby**:
@@ -245,6 +248,10 @@ own computer, not the server.
     right-click → Copy also pastes the text after the cursor, once the menu
     closes. "Paste if no selection, else copy" pastes too, because text
     selected in Neovim is not the terminal's own selection.
+  - When you come back to its window in Insert mode, the cursor may be a block
+    instead of a bar ([Tabby issue
+    9028](https://github.com/Eugeny/tabby/issues/9028)). Only the shape is
+    wrong; it is right again at the next change of mode.
 
 ### tmux
 
@@ -582,11 +589,13 @@ in files tracked by git. Your own keys replace these through `keys` in
 | Key | Action |
 |:--|:--|
 | `<CR>` (Insert) | Accept the selected completion item; with none selected, a plain newline |
-| `<Tab>` (Insert) | In a snippet: next field, even with the menu open ([`snippet_tab`](#settings)); otherwise: next item |
-| `<S-Tab>` (Insert) | In a snippet: previous field; otherwise: previous item |
+| `<Tab>` (Insert) | With the menu open: next item; otherwise, in a snippet: next field ([Completion in a snippet](#completion-in-a-snippet)) |
+| `<S-Tab>` (Insert) | With an item selected: previous item; otherwise, in a snippet: previous field |
 | `<Down>` (Insert) | Next item while the menu is open |
 | `<Up>` (Insert) | Previous item while the menu is open |
 | `<C-Space>` (Insert) | Open completion / toggle its documentation |
+| `<C-n>` (Insert) | Open completion; with the menu open: next item. For when an input method or the terminal keeps `<C-Space>` |
+| `<C-p>` (Insert) | Open completion; with the menu open: previous item |
 | `<C-e>` (Insert) | Close the completion menu |
 | `<C-b>` (Insert) | Scroll the item's documentation up |
 | `<C-f>` (Insert) | Scroll the item's documentation down |
@@ -679,6 +688,24 @@ the `<leader>` key beside it in the table.
 the start of a line goes to the end of the line above, and `<Right>` at the
 end of a line to the start of the next (Neovim's `whichwrap` option); `h` and
 `l` stay within the line.
+
+### Completion in a snippet
+
+Accepting a function from the menu fills in its parameters as *fields* to type
+over: `sum(int *nums, int count)`. Snippets such as `filehdr` have fields too.
+There `<Tab>` has two jobs, and the menu comes first:
+
+- **The menu is open**: `<Tab>` picks from it (nothing is picked until you
+  press it), `<CR>` accepts. Accepting a function goes into its own fields
+  first; after the last of them, `<Tab>` goes on in the outer call.
+- **The menu is not open**: `<Tab>` goes to the next field, `<S-Tab>` to the
+  previous one.
+- **The first item is the word you have typed**, a variable's full name, say:
+  `<Tab>` goes straight to the next field, as accepting it would change
+  nothing. For another item, start with `<Down>`.
+
+`<C-e>` closes a menu you do not want. In a comment or a string, a field opens
+no menu by itself, except for file paths; `<C-n>` or `<C-Space>` opens it.
 
 ### Command line and snippets
 
@@ -1374,7 +1401,7 @@ The `SETTINGS` table near the top of `init.lua`:
 |:--|:--|:--|
 | `leader` | `" "` | Leader key: the space bar |
 | `format_on_save` | `true` | Initial state; toggle at runtime with `<leader>tf`. Applies only where the project has adopted the formatter ([Formatting on save](#formatting-on-save)) |
-| `snippet_tab` | `true` | In a snippet, `<Tab>` / `<S-Tab>` move between fields even while the completion menu is open, and the snippet ends once the cursor leaves it or you return to Normal mode. `false`: they pick from the menu first, and a snippet stays active after you leave it |
+| `snippet_tab` | `true` | In a snippet, `<Tab>` picks from the completion menu while it is open and otherwise goes to the next field ([Completion in a snippet](#completion-in-a-snippet)); the snippet ends once the cursor leaves it or you return to Normal mode. `false`: the menu always comes first, it opens in comments and strings too, and a snippet stays active after you leave it |
 | `swapfile` | `true` | Keep swap files: unsaved changes survive a crash, and a warning when a file is open in two Nvims ([E325](#e325-attention-when-opening-a-file)). `false`: no swap files at all |
 | `keep_generations` | `10` | How many generations to keep, and set-aside `init.lua` files; older ones are removed after a pin or switch ([Generations](#generations)). `false`: keep all |
 | `show_trailing` | `true` | Show trailing whitespace as `·` ([Tidying](#tidying)) |

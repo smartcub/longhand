@@ -46,6 +46,17 @@ Open a new terminal (or `exec $SHELL -l`), run `nvim`, then `:Longhand doctor`
 to see what is installed and what is missing. Language servers, formatters and
 debuggers download the first time you open a file of their language.
 
+<details>
+<summary><strong>Requirements and options</strong></summary>
+
+**Requirements.** Ubuntu 22.04+ / Debian, macOS, Windows 10 1803+ / 11; x86_64
+or arm64. The script installs what is missing after showing you the command:
+git, curl, tar, unzip, a C compiler, python3 with venv, and a clipboard tool
+on graphical Linux (`apt-get`; Apple's Command Line Tools; `winget`). Neovim,
+Node.js and JDK 21 are downloaded privately for Longhand. Compilers for your
+own code (Go, Rust, PHP, a JDK) are yours to install. Use a Nerd Font in your
+terminal.
+
 - **From a copy of the repository**: `sh install.sh` (Windows:
   `powershell -ExecutionPolicy Bypass -File install.ps1`).
 - **Options**: `--yes` accepts every default (needed without a terminal);
@@ -55,13 +66,10 @@ debuggers download the first time you open a file of their language.
   (PowerShell: `$env:LONGHAND_REF = 'v1.2.0'` first).
 - **Cancel** with Ctrl+C at any time: every change is reverted.
 
-**Requirements.** Ubuntu 22.04+ / Debian, macOS, Windows 10 1803+ / 11; x86_64
-or arm64. The script installs what is missing after showing you the command:
-git, curl, tar, unzip, a C compiler, python3 with venv, and a clipboard tool
-on graphical Linux (`apt-get`; Apple's Command Line Tools; `winget`). Neovim,
-Node.js and JDK 21 are downloaded privately for Longhand. Compilers for your
-own code (Go, Rust, PHP, a JDK) are yours to install. Use a Nerd Font in your
-terminal.
+</details>
+
+<details>
+<summary><strong>What it changes, and uninstalling</strong></summary>
 
 **What it changes.** Neovim goes to `~/.local/opt/longhand`
 (`%LOCALAPPDATA%\longhand`); your old configuration becomes `nvim-orig` and
@@ -80,7 +88,12 @@ Details: [Install](docs/reference.md#install) (requirements, what installing cha
 cancelling), [Uninstall](docs/reference.md#uninstall) (from a terminal, the log),
 [Files and directories](docs/reference.md#files-and-directories).
 
+</details>
+
 ### Network
+
+<details>
+<summary><strong>The hosts it downloads from, and mirrors</strong></summary>
 
 Longhand downloads from `github.com`, `raw.githubusercontent.com`,
 `api.github.com`, `nodejs.org`, `api.adoptium.net`, PyPI, npm and your
@@ -88,7 +101,12 @@ distribution's mirror. Where GitHub is unreliable, arrange access first;
 otherwise downloads fail (typically `curl: (35) … SSL_ERROR_SYSCALL`). Mirrors
 can be set in [Settings](#settings). Details: [Network access](docs/reference.md#network-access).
 
+</details>
+
 ## Terminal and tmux
+
+<details>
+<summary><strong>What your terminal needs, and the lines for <code>~/.tmux.conf</code></strong></summary>
 
 Use a Nerd Font in your terminal, and a terminal that supports OSC 52, so
 that copying over SSH reaches your computer; on Windows, Windows Terminal. In
@@ -106,10 +124,15 @@ bind A split-window -hb -c "#{pane_current_path}"  # prefix A: a pane on the lef
 Details: [Your terminal, tmux and shell](docs/reference.md#your-terminal-tmux-and-shell)
 (Tabby, `<C-Left>` / `<C-Right>`, `EDITOR`, what an agent's pane needs).
 
+</details>
+
 ## Generations
 
 A **generation** is a complete `init.lua`: code plus a `LOCK` naming the Neovim
 version and plugin commits. Each approved state is stored as one.
+
+<details>
+<summary><strong>The <code>:Longhand</code> commands</strong></summary>
 
 | Command | What it does |
 |:--|:--|
@@ -129,16 +152,18 @@ Language tools are not part of a generation: they stay at their latest version (
 Details: [Generations](docs/reference.md#generations) (the update window, the
 update-unsafe checklist, moving to another machine), [Commands](docs/reference.md#commands).
 
+</details>
+
 ## Keys
 
 `<leader>` is the space bar by default (`leader` in [Settings](#settings)).
 Press `<leader>` and wait: which-key lists every key. Plugin windows list
 theirs with `g?`.
 
+<details>
+<summary><strong>The keys, by family</strong></summary>
+
 Keys come in families, one meaning each, so there are fewer to remember.
-Another editor's keys come at once with a keymap scheme:
-`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
-([how](docs/reference.md#keymap-schemes)).
 
 <!-- keys:summary -->
 | Family | Keys |
@@ -168,6 +193,15 @@ mode, the arrow keys move on to the next or previous line at the end of one.
 On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
 closes the menu and keeps what you typed.
 
+Another editor's keys come at once with a keymap scheme:
+`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
+([how](docs/reference.md#keymap-schemes)).
+
+</details>
+
+<details>
+<summary><strong>Building, debugging and reviewing</strong></summary>
+
 **Building, running and debugging.** `<F7>` builds the project around the
 current file with its own build system (CMake, Make, Cargo, Go, npm, Maven,
 Gradle); `<C-F5>` runs it, building a CMake or Make project first; `<F5>`
@@ -188,7 +222,12 @@ Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and
 plugins worth knowing, what the history compares, diffs without wrapping,
 the start screen, the clipboard).
 
+</details>
+
 ## Understanding and tidying code
+
+<details>
+<summary><strong>Which key answers which question</strong></summary>
 
 Keys by question, in C: what is this (`K`), where is it defined (`<C-]>`, back
 with `<C-o>`), who uses it (`grr`), who calls it and what it calls
@@ -207,10 +246,15 @@ changes each one, asking first.
 
 Details: [Understanding and tidying code](docs/reference.md#understanding-and-tidying-code).
 
+</details>
+
 ## AI agents
 
 Any agent that runs in a terminal works (Codex, Claude Code, DeepSeek Harness,
 Gemini CLI, …); Longhand sends it code and shows what it changed.
+
+<details>
+<summary><strong>Sending it code, and what it changed</strong></summary>
 
 - **Send**: select lines, `<leader>as`: their place (`src/main.c:L12-L30`) is
   pasted into the agent's prompt, without Enter. The path is written from the
@@ -236,11 +280,16 @@ service with the environment of the first terminal; in tmux it adds nothing:
 
 Details: [Working with AI agents](docs/reference.md#working-with-ai-agents).
 
+</details>
+
 ## Languages
 
 Opening a file sets its language up in the background: highlighting, language
 server, formatter. A tool you installed yourself wins; the rest comes through
 Mason.
+
+<details>
+<summary><strong>The languages and their tools</strong></summary>
 
 | Language | Server | Formatter | Debug |
 |:--|:--|:--|:--|
@@ -266,16 +315,21 @@ Details: [Languages](docs/reference.md#languages) (what each needs, adding a lan
 formatting on save), [`compile_commands.json`](docs/reference.md#compile_commandsjson-for-cc),
 [when the language server cannot find your code](docs/reference.md#when-the-language-server-cannot-find-your-code).
 
+</details>
+
 ## Settings
 
 The `SETTINGS` table near the top of `init.lua`. Changing one is an unpinned
 change until `:Longhand pin`.
 
+<details>
+<summary><strong>The settings, and adding a plugin</strong></summary>
+
 | Setting | Default | Meaning |
 |:--|:--|:--|
 | `leader` | `" "` | Leader key (the space bar) |
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
-| `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
+| `snippet_tab` | `true` | In a snippet, `<Tab>` picks from the menu while it is open, else goes to the next field |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
 | `keep_generations` | `10` | Generations kept, and set-aside `init.lua` files; `false`: all ([Generations](docs/reference.md#generations)) |
 | `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
@@ -298,9 +352,14 @@ Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
 Details: [Settings](docs/reference.md#settings) (every setting), [Plugins](docs/reference.md#plugins)
 (the list, adding and removing).
 
+</details>
+
 ## Troubleshooting
 
 Start with `:Longhand doctor`.
+
+<details>
+<summary><strong>Symptoms and fixes</strong></summary>
 
 | Symptom | Fix |
 |:--|:--|
@@ -319,6 +378,8 @@ Start with `:Longhand doctor`.
 | Over SSH, **Paste** in the right-click menu brings back old text | Paste what you copied on your laptop with the terminal's paste: `Ctrl+Shift+V`, or right-click, then `Esc` ([Clipboard](docs/reference.md#clipboard)) |
 
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
+
+</details>
 
 ---
 
