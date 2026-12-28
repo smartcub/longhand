@@ -46,16 +46,16 @@ Open a new terminal (or `exec $SHELL -l`), run `nvim`, then `:Longhand doctor`
 to see what is installed and what is missing. Language servers, formatters and
 debuggers download the first time you open a file of their language.
 
-Installing over an existing Longhand warns first: the file replaces your
-`init.lua` as it is (use `:Longhand update` to keep your changes).
-
-**Uninstall**: `:Longhand uninstall`. It restores your previous configuration,
-`PATH` and shell files, and asks whether to keep Longhand's plugins, tools and
-generations (kept, they wait in `~/.local/share/.longhand-trash` for the next
-install).
-
 <details>
-<summary><strong>Other ways to install, options, cancelling</strong></summary>
+<summary><strong>Requirements and options</strong></summary>
+
+**Requirements.** Ubuntu 22.04+ / Debian, macOS, Windows 10 1803+ / 11; x86_64
+or arm64. The script installs what is missing after showing you the command:
+git, curl, tar, unzip, a C compiler, python3 with venv, and a clipboard tool
+on graphical Linux (`apt-get`; Apple's Command Line Tools; `winget`). Neovim,
+Node.js and JDK 21 are downloaded privately for Longhand. Compilers for your
+own code (Go, Rust, PHP, a JDK) are yours to install. Use a Nerd Font in your
+terminal.
 
 - **From a copy of the repository**: `sh install.sh` (Windows:
   `powershell -ExecutionPolicy Bypass -File install.ps1`).
@@ -69,58 +69,48 @@ install).
 </details>
 
 <details>
-<summary><strong>Requirements</strong></summary>
+<summary><strong>What it changes, and uninstalling</strong></summary>
 
-Ubuntu 22.04+ / Debian, macOS, Windows 10 1803+ / 11; x86_64 or arm64. The
-script installs what is missing after showing you the command: git, curl, tar,
-unzip, a C compiler, python3 with venv, and a clipboard tool on graphical
-Linux (`apt-get`; Apple's Command Line Tools; `winget`). Neovim, Node.js and
-JDK 21 are downloaded privately for Longhand. Compilers for your own code (Go,
-Rust, PHP, a JDK) are yours to install. Use a Nerd Font in your terminal.
+**What it changes.** Neovim goes to `~/.local/opt/longhand`
+(`%LOCALAPPDATA%\longhand`); your old configuration becomes `nvim-orig` and
+still runs (`NVIM_APPNAME=nvim-orig nvim`); `~/.local/bin/nvim` starts Longhand,
+and if `~/.local/bin` is not on your `PATH` the installer asks to add one line
+to your shell's startup file. Installing over an existing Longhand warns first:
+the file replaces your `init.lua` as it is (use `:Longhand update` to keep your
+changes).
 
-</details>
-
-<details>
-<summary><strong>What it changes</strong></summary>
-
-Neovim goes to `~/.local/opt/longhand` (`%LOCALAPPDATA%\longhand`); your old
-configuration becomes `nvim-orig` and still runs
-(`NVIM_APPNAME=nvim-orig nvim`); `~/.local/bin/nvim` starts Longhand, and if
-`~/.local/bin` is not on your `PATH` the installer asks to add one line to
-your shell's startup file.
-
-</details>
+**Uninstall**: `:Longhand uninstall`. It restores your previous configuration,
+`PATH` and shell files, and asks whether to keep Longhand's plugins, tools and
+generations (kept, they wait in `~/.local/share/.longhand-trash` for the next
+install).
 
 Details: [Install](docs/reference.md#install) (requirements, what installing changes,
 cancelling), [Uninstall](docs/reference.md#uninstall) (from a terminal, the log),
 [Files and directories](docs/reference.md#files-and-directories).
 
+</details>
+
 ### Network
 
-Where GitHub is unreliable, arrange access first; otherwise downloads fail
-(typically `curl: (35) … SSL_ERROR_SYSCALL`). Mirrors can be set in
-[Settings](#settings).
-
 <details>
-<summary><strong>The hosts it downloads from</strong></summary>
+<summary><strong>The hosts it downloads from, and mirrors</strong></summary>
 
 Longhand downloads from `github.com`, `raw.githubusercontent.com`,
 `api.github.com`, `nodejs.org`, `api.adoptium.net`, PyPI, npm and your
-distribution's mirror.
+distribution's mirror. Where GitHub is unreliable, arrange access first;
+otherwise downloads fail (typically `curl: (35) … SSL_ERROR_SYSCALL`). Mirrors
+can be set in [Settings](#settings). Details: [Network access](docs/reference.md#network-access).
 
 </details>
 
-Details: [Network access](docs/reference.md#network-access).
-
 ## Terminal and tmux
 
-Use a Nerd Font in your terminal, and a terminal that supports OSC 52, so that
-copying over SSH reaches your computer; on Windows, Windows Terminal.
-
 <details>
-<summary><strong>Lines for <code>~/.tmux.conf</code></strong></summary>
+<summary><strong>What your terminal needs, and the lines for <code>~/.tmux.conf</code></strong></summary>
 
-In tmux, add these lines to `~/.tmux.conf`, then run `tmux kill-server` (it ends
+Use a Nerd Font in your terminal, and a terminal that supports OSC 52, so
+that copying over SSH reaches your computer; on Windows, Windows Terminal. In
+tmux, add these lines to `~/.tmux.conf`, then run `tmux kill-server` (it ends
 every tmux session) and start tmux again:
 
 ```
@@ -131,17 +121,15 @@ set -g focus-events on                             # <leader>gd refreshes when y
 bind A split-window -hb -c "#{pane_current_path}"  # prefix A: a pane on the left, for an agent
 ```
 
-</details>
-
 Details: [Your terminal, tmux and shell](docs/reference.md#your-terminal-tmux-and-shell)
 (Tabby, `<C-Left>` / `<C-Right>`, `EDITOR`, what an agent's pane needs).
+
+</details>
 
 ## Generations
 
 A **generation** is a complete `init.lua`: code plus a `LOCK` naming the Neovim
 version and plugin commits. Each approved state is stored as one.
-
-Update, restart and try it, then pin or roll back.
 
 <details>
 <summary><strong>The <code>:Longhand</code> commands</strong></summary>
@@ -156,15 +144,15 @@ Update, restart and try it, then pin or roll back.
 | `:Longhand switch <generation>` | Go to any stored generation (Tab lists them) |
 | `:Longhand export [dir]` | Write the generation in effect, with the install scripts; on the other machine run its `install.sh` (`install.ps1`) |
 
-The newest 10 generations are kept (`keep_generations`); older ones go after
-the next pin or switch. Language tools are not part of a generation: they stay
-at their latest version (`:Mason` to change one). `:Longhand` alone lists
-every subcommand; Tab completes them.
-
-</details>
+Update, restart and try it, then pin or roll back. The newest 10 generations
+are kept (`keep_generations`); older ones go after the next pin or switch.
+Language tools are not part of a generation: they stay at their latest version (`:Mason` to change one).
+`:Longhand` alone lists every subcommand; Tab completes them.
 
 Details: [Generations](docs/reference.md#generations) (the update window, the
 update-unsafe checklist, moving to another machine), [Commands](docs/reference.md#commands).
+
+</details>
 
 ## Keys
 
@@ -172,13 +160,10 @@ update-unsafe checklist, moving to another machine), [Commands](docs/reference.m
 Press `<leader>` and wait: which-key lists every key. Plugin windows list
 theirs with `g?`.
 
-Keys come in families, one meaning each, so there are fewer to remember.
-Another editor's keys come at once with a keymap scheme:
-`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
-([how](docs/reference.md#keymap-schemes)).
-
 <details>
 <summary><strong>The keys, by family</strong></summary>
+
+Keys come in families, one meaning each, so there are fewer to remember.
 
 <!-- keys:summary -->
 | Family | Keys |
@@ -200,11 +185,6 @@ Another editor's keys come at once with a keymap scheme:
 | Configuration and help | `<leader>le` Edit init.lua · `<leader>lh` Help · `<leader>lk` Keys |
 <!-- /keys:summary -->
 
-</details>
-
-<details>
-<summary><strong>Neovim's own keys, and the command line</strong></summary>
-
 With a language server, Neovim's own keys work too: `grn` rename, `gra` code
 action, `grx` run a code lens, `]d` / `[d` diagnostics, `<C-w>d` the
 diagnostic under the cursor, `K` documentation. In Insert mode and in Normal
@@ -213,38 +193,36 @@ mode, the arrow keys move on to the next or previous line at the end of one.
 On the command line, `<Tab>` completes, starting with the first item; `<C-e>`
 closes the menu and keeps what you typed.
 
+Another editor's keys come at once with a keymap scheme:
+`:Longhand keymap smartcub/longhand-keymaps/vscode` adds VS Code's
+([how](docs/reference.md#keymap-schemes)).
+
 </details>
 
 <details>
-<summary><strong>Building, running and debugging</strong></summary>
+<summary><strong>Building, debugging and reviewing</strong></summary>
 
-`<F7>` builds the project around the current file with its own build system
-(CMake, Make, Cargo, Go, npm, Maven, Gradle); `<C-F5>` runs it, building a
-CMake or Make project first; `<F5>` builds a CMake, Make or Cargo project,
-then debugs it. `:Project clean`, `rebuild` and `target` do the rest. For
-breakpoints to stop, build for debugging yourself (CMake:
-`-DCMAKE_BUILD_TYPE=Debug`). Details:
+**Building, running and debugging.** `<F7>` builds the project around the
+current file with its own build system (CMake, Make, Cargo, Go, npm, Maven,
+Gradle); `<C-F5>` runs it, building a CMake or Make project first; `<F5>`
+builds a CMake, Make or Cargo project, then debugs it. `:Project clean`,
+`rebuild` and `target` do the rest. For breakpoints to stop, build for
+debugging yourself (CMake: `-DCMAKE_BUILD_TYPE=Debug`). Details:
 [Building and running](docs/reference.md#building-and-running).
-
-</details>
-
-<details>
-<summary><strong>Reviewing changes and history</strong></summary>
 
 The review, history and graph keys open a tab for the repository of the
 current file; the same key closes it. In the review and history tabs,
 `<C-h/j/k/l>` move between the file list and the two sides of the diff, and
 `<leader>e` returns to the list. In the diff, `]c` / `[c` jump to the next /
-previous difference. Long lines do not wrap there, so the sides stay aligned;
-`zl` / `zh` scroll sideways. The history shows the commit under the cursor:
-its parent on the left, the commit on the right, both from your local
-repository.
-
-</details>
+previous difference. Long lines do not wrap there, so the sides stay aligned; `zl` / `zh` scroll sideways. The
+history shows the commit under the cursor: its parent on the left, the commit
+on the right, both from your local repository.
 
 Details: [Keymaps](docs/reference.md#keymaps) (every key, the keys of Neovim and the
 plugins worth knowing, what the history compares, diffs without wrapping,
 the start screen, the clipboard).
+
+</details>
 
 ## Understanding and tidying code
 
@@ -262,85 +240,53 @@ above a declaration as it is written; Doxygen style (`@brief`, `@param`,
 `@return`) is the usual one, and what `<leader>ng` writes. Tidying:
 `<leader>cf` formats, `<leader>cw` removes trailing whitespace.
 
-</details>
-
-<details>
-<summary><strong>Changing a name in many files</strong></summary>
-
 To change a name in many files: `<leader>sg` finds it, `alt-a` then `alt-q`
 sends every match to the quickfix list, and `:cdo s/old/new/gc | update`
 changes each one, asking first.
 
-</details>
-
 Details: [Understanding and tidying code](docs/reference.md#understanding-and-tidying-code).
+
+</details>
 
 ## AI agents
 
 Any agent that runs in a terminal works (Codex, Claude Code, DeepSeek Harness,
 Gemini CLI, …); Longhand sends it code and shows what it changed.
 
-**Send**: select lines, `<leader>as`: their place (`src/main.c:L12-L30`) is
-pasted into the agent's prompt, without Enter. The path is written from the
-agent's own directory. `agent_send = "code"` sends the lines too.
-
 <details>
-<summary><strong>In tmux</strong></summary>
+<summary><strong>Sending it code, and what it changed</strong></summary>
 
-The agent runs in another pane. The first `<leader>as` shows the pane numbers;
-press the agent's. `<leader>at` lists every pane.
-
-</details>
-
-<details>
-<summary><strong>Without tmux</strong></summary>
-
-`<leader>aa` opens the agent on the right and hides it again. The first time
-it asks which agent (`<leader>at` or `:Longhand agent` changes it); add your
-own with `agents` in [Settings](#settings). In this terminal `Esc` goes to the
-agent; `Ctrl+Q` returns to Normal mode.
-
-</details>
-
-<details>
-<summary><strong>When it changes your files</strong></summary>
-
-Files it writes reload within a second. If you have unsaved edits in the same
-file, you are told: `:e!` takes its version, `:w!` keeps yours, `:DiffOrig`
-shows both to merge (`]c`, `do`, then `:w!`). `<leader>gd` reviews everything
-not committed.
-
-</details>
-
-<details>
-<summary><strong>Its own worktree</strong></summary>
-
-For a longer task, so it never touches your files:
-`git worktree add ../proj-agent -b agent/task`, start the agent there, review
-its branch with `<leader>gD`, then `git merge agent/task`.
-
-</details>
-
-<details>
-<summary><strong>DeepSeek Harness and Codex</strong></summary>
+- **Send**: select lines, `<leader>as`: their place (`src/main.c:L12-L30`) is
+  pasted into the agent's prompt, without Enter. The path is written from the
+  agent's own directory. `agent_send = "code"` sends the lines too.
+- **In tmux**: the agent runs in another pane. The first `<leader>as` shows
+  the pane numbers; press the agent's. `<leader>at` lists every pane.
+- **Without tmux**: `<leader>aa` opens the agent on the right and hides it
+  again. The first time it asks which agent (`<leader>at` or `:Longhand agent`
+  changes it); add your own with `agents` in [Settings](#settings). In this
+  terminal `Esc` goes to the agent; `Ctrl+Q` returns to Normal mode.
+- **Its changes**: files it writes reload within a second. If you have
+  unsaved edits in the same file, you are told: `:e!` takes its version, `:w!`
+  keeps yours, `:DiffOrig` shows both to merge (`]c`, `do`, then `:w!`).
+  `<leader>gd` reviews everything not committed.
+- **Its own worktree**, for a longer task, so it never touches your files:
+  `git worktree add ../proj-agent -b agent/task`, start the agent there, review
+  its branch with `<leader>gD`, then `git merge agent/task`.
 
 **DeepSeek Harness** is listed as `dsh --profile tui`: install dsh and a
 terminal-interface plugin into its `tui` profile. **Codex** keeps a background
 service with the environment of the first terminal; in tmux it adds nothing:
 `codex app-server daemon stop` and `codex features disable daemon_auto_start`.
 
-</details>
-
 Details: [Working with AI agents](docs/reference.md#working-with-ai-agents).
+
+</details>
 
 ## Languages
 
 Opening a file sets its language up in the background: highlighting, language
 server, formatter. A tool you installed yourself wins; the rest comes through
 Mason.
-
-C/C++ needs `compile_commands.json` (CMake: `<F7>` creates it; Make:
-`bear -- make`).
 
 <details>
 <summary><strong>The languages and their tools</strong></summary>
@@ -359,32 +305,25 @@ C/C++ needs `compile_commands.json` (CMake: `<F7>` creates it; Make:
 | VHDL | vhdl_ls (needs a `vhdl_ls.toml`) | vsg | — |
 | JSON, YAML, Markdown, XML, SQL, CMake, Dockerfile, Assembly | (their usual servers) | prettier and others | — |
 
-To add a language, add a row to `LANGS` in `init.lua`.
-
-</details>
-
-<details>
-<summary><strong>Formatting on save</strong></summary>
-
 Saving formats only where the project has adopted the formatter (a
 `.clang-format`, a Prettier config, `[tool.ruff]`, …); Go and Rust always.
-`<leader>cf` formats at any time.
-
-</details>
+`<leader>cf` formats at any time. C/C++ needs `compile_commands.json`
+(CMake: `<F7>` creates it; Make: `bear -- make`). To add a language, add a row
+to `LANGS` in `init.lua`.
 
 Details: [Languages](docs/reference.md#languages) (what each needs, adding a language,
 formatting on save), [`compile_commands.json`](docs/reference.md#compile_commandsjson-for-cc),
 [when the language server cannot find your code](docs/reference.md#when-the-language-server-cannot-find-your-code).
+
+</details>
 
 ## Settings
 
 The `SETTINGS` table near the top of `init.lua`. Changing one is an unpinned
 change until `:Longhand pin`.
 
-Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
-
 <details>
-<summary><strong>The settings</strong></summary>
+<summary><strong>The settings, and adding a plugin</strong></summary>
 
 | Setting | Default | Meaning |
 |:--|:--|:--|
@@ -408,10 +347,12 @@ Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
 | `snippets`, `doc_templates` | `{}` | Your own snippets and doc comment layouts ([how](docs/reference.md#your-own-snippets-and-doc-comments)) |
 | `github`, `neovim_releases`, `node_dist`, … | official hosts | Mirrors |
 
-</details>
+Plugins: `:Longhand add owner/repo`, then `:Longhand pin`.
 
 Details: [Settings](docs/reference.md#settings) (every setting), [Plugins](docs/reference.md#plugins)
 (the list, adding and removing).
+
+</details>
 
 ## Troubleshooting
 
@@ -436,9 +377,9 @@ Start with `:Longhand doctor`.
 | Copy over SSH does not reach your laptop | Your terminal needs OSC 52, and tmux `set-clipboard` ([Terminal and tmux](#terminal-and-tmux)) |
 | Over SSH, **Paste** in the right-click menu brings back old text | Paste what you copied on your laptop with the terminal's paste: `Ctrl+Shift+V`, or right-click, then `Esc` ([Clipboard](docs/reference.md#clipboard)) |
 
-</details>
-
 More cases: [Troubleshooting](docs/reference.md#troubleshooting).
+
+</details>
 
 ---
 
