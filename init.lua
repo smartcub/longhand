@@ -242,7 +242,7 @@ local LOCK = {
 local SETTINGS = {
   leader          = " ",     -- <leader> in every mapping below (a space)
   format_on_save  = true,    -- toggle at runtime with <leader>tf
-  snippet_tab     = true,    -- <Tab> in a snippet jumps to the next field; false: it picks from the menu first
+  snippet_tab     = true,    -- <Tab> in a snippet: the menu if it is open, else the next field; false: older behaviour
   swapfile        = true,    -- swap files (unsaved changes survive a crash); false: none at all
   keep_generations = 10,     -- pinned generations kept, and set-aside init.lua files; false: all
   show_trailing   = true,    -- show trailing whitespace as · (<leader>cw removes it)
@@ -469,9 +469,9 @@ local KEYS = {
     { "complete.accept", "i", "<CR>", "Accept", family = "completion", scope = "complete",
       doc = "Accept the selected completion item; with none selected, a plain newline" },
     { "complete.next", "i", "<Tab>", "Next", family = "completion", scope = "complete",
-      doc = "In a snippet: next field, even with the menu open ([`snippet_tab`](#settings)); otherwise: next item" },
+      doc = "With the menu open: next item; otherwise, in a snippet: next field ([Completion in a snippet](#completion-in-a-snippet))" },
     { "complete.prev", "i", "<S-Tab>", "Previous", family = "completion", scope = "complete",
-      doc = "In a snippet: previous field; otherwise: previous item" },
+      doc = "With an item selected: previous item; otherwise, in a snippet: previous field" },
     { "complete.down", "i", "<Down>", "Next item", family = "completion", scope = "complete",
       doc = "Next item while the menu is open" },
     { "complete.up", "i", "<Up>", "Previous item", family = "completion", scope = "complete",
@@ -6207,7 +6207,7 @@ package.preload["longhand.snippets"] = function()
     if ls then return ls end
     ls = require("luasnip")
     if SETTINGS.snippet_tab then
-      -- <Tab> jumps while a snippet is active (see the blink.cmp keys), so a
+      -- <Tab> jumps while a snippet is active and no menu is open, so a
       -- snippet must end once the cursor leaves it: otherwise <Tab> elsewhere
       -- would pull the cursor back into its fields. Deleted snippets are dropped too.
       ls.setup({ region_check_events = "CursorMoved,CursorMovedI,InsertEnter", delete_check_events = "TextChanged,InsertLeave" })
@@ -6627,19 +6627,66 @@ package.preload["longhand.plugins"] = function()
       dependencies = { "rafamadriz/friendly-snippets" },
       config = function()
         vim.api.nvim_create_autocmd("InsertEnter", { once = true, callback = Snippets.ready })
-        require("blink.cmp").setup({
+        local blink = require("blink.cmp")
+        -- In a snippet's field (snippet_tab): the menu, if open, comes first,
+        -- then the fields. nil passes the key on to the next command.
+        local kind = vim.lsp.protocol.CompletionItemKind
+        local expands = { [kind.Method] = true, [kind.Function] = true, [kind.Constructor] = true, [kind.Snippet] = true }
+        local function already_typed(item)   -- accepting it would change nothing
+          local text = item.textEdit and item.textEdit.newText or item.insertText or item.label
+          return not expands[item.kind] and vim.endswith(vim.api.nvim_get_current_line():sub(1, vim.fn.col(".") - 1), text)
+        end
+        local function next_in_field()
+          if not (blink.snippet_active() and blink.is_menu_visible()) then return end
+          if blink.get_selected_item() or not already_typed(blink.get_items()[1]) then return blink.select_next() end
+        end
+        local function prev_in_field()
+          if blink.snippet_active() and blink.is_menu_visible() and blink.get_selected_item() then return blink.select_prev() end
+        end
+        -- Is the cursor in a comment or a string? Asks Tree-sitter, or Vim's
+        -- syntax highlighting for a file without a parser (assembly, say).
+        local function in_prose()
+          local row, col = unpack(vim.api.nvim_win_get_cursor(0))   -- col: of the character before the cursor, from 1
+          local names = {}   -- innermost first
+          local parser = vim.treesitter.get_parser(0, nil, { error = false })
+          if parser then
+            parser:parse()
+            local node = vim.treesitter.get_node({ pos = { row - 1, math.max(col - 1, 0) } })
+            while node do names[#names + 1], node = node:type(), node:parent() end
+          else
+            for _, id in ipairs(vim.fn.synstack(row, math.max(col, 1))) do
+              table.insert(names, 1, vim.fn.synIDattr(id, "name"):lower())
+            end
+          end
+          for _, name in ipairs(names) do
+            if name:find("interpolation") or name:find("substitution") then return false end   -- f"{here}", `${here}`
+            if name:find("comment") or name:find("string") then return true end
+          end
+          return false
+        end
+        -- In a field, prose opens no menu by itself (file paths still do), so
+        -- <Tab> goes on to the next field. Nor does a word that has ended: the
+        -- menu for it can come late, when characters arrive together.
+        local function menu_opens(ctx, items)
+          if not blink.snippet_active() then return true end
+          if ctx.trigger.kind == "keyword" and ctx.get_keyword() == "" then return false end
+          for _, item in ipairs(items) do
+            if item.source_id == "path" then return true end
+          end
+          return not in_prose()
+        end
+        blink.setup({
           snippets = { preset = "luasnip" },
           -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
           -- accepts only an item selected that way. Nothing is preselected, so
           -- <CR> with no selection is a plain newline: a word is never inserted
-          -- unseen. In a snippet (a function's arguments, say), <Tab>/<S-Tab>
-          -- move between its fields even while the menu is open, and the arrows
-          -- pick from the menu; with snippet_tab = false the menu comes first.
+          -- unseen. In a snippet (a function's arguments, say) they move between
+          -- its fields when the menu is not open; see next_in_field.
           keymap = Keys.blink_keys({
             ["complete.accept"]    = { "accept", "fallback" },
-            ["complete.next"]      = SETTINGS.snippet_tab and { "snippet_forward", "select_next", "fallback" }
+            ["complete.next"]      = SETTINGS.snippet_tab and { next_in_field, "snippet_forward", "select_next", "fallback" }
                                        or { "select_next", "snippet_forward", "fallback" },
-            ["complete.prev"]      = SETTINGS.snippet_tab and { "snippet_backward", "select_prev", "fallback" }
+            ["complete.prev"]      = SETTINGS.snippet_tab and { prev_in_field, "snippet_backward", "select_prev", "fallback" }
                                        or { "select_prev", "snippet_backward", "fallback" },
             ["complete.down"]      = { "select_next", "fallback" },
             ["complete.up"]        = { "select_prev", "fallback" },
@@ -6652,6 +6699,7 @@ package.preload["longhand.plugins"] = function()
           completion = {
             list = { selection = { preselect = false, auto_insert = false } },
             documentation = { auto_show = true, auto_show_delay_ms = 300 },
+            menu = { auto_show = not SETTINGS.snippet_tab or menu_opens },
           },
           -- The command line (: / ?) has blink's own settings, which preselect
           -- the first item. With the menu already open (typing on after a

@@ -275,7 +275,7 @@ change until `:Longhand pin`.
 |:--|:--|:--|
 | `leader` | `" "` | Leader key (the space bar) |
 | `format_on_save` | `true` | Format on save where the project adopted a formatter |
-| `snippet_tab` | `true` | In a snippet, `<Tab>` moves to the next field; `false`: it picks from the menu first |
+| `snippet_tab` | `true` | In a snippet, `<Tab>` picks from the menu while it is open, else goes to the next field |
 | `swapfile` | `true` | Swap files: unsaved changes survive a crash; `false`: none ([E325](docs/reference.md#e325-attention-when-opening-a-file)) |
 | `keep_generations` | `10` | Generations kept, and set-aside `init.lua` files; `false`: all ([Generations](docs/reference.md#generations)) |
 | `show_trailing`, `unix_eol`, `project_hint` | `true` | Show trailing whitespace as `·`; save Windows line endings as Unix ones; one line when a language server cannot find a project's header or package |
