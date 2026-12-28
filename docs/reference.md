@@ -236,6 +236,9 @@ own computer, not the server.
 - If `<C-h>` / `<C-l>` do not move between windows, the terminal keeps them
   for itself: `<C-Left>` / `<C-Right>` do the same
   ([Keymaps](#keymaps)).
+- If `<C-Space>` does not open the completion menu, something takes it before
+  Neovim: the switch between input methods (Windows, macOS) or a hotkey of the
+  terminal (Tabby's "Toggle window"). `<C-n>` opens the menu too.
 - **Windows**: use Windows Terminal. In the old console (conhost) the
   installer's warnings are not shown in red.
 - **Tabby**:
@@ -591,6 +594,8 @@ in files tracked by git. Your own keys replace these through `keys` in
 | `<Down>` (Insert) | Next item while the menu is open |
 | `<Up>` (Insert) | Previous item while the menu is open |
 | `<C-Space>` (Insert) | Open completion / toggle its documentation |
+| `<C-n>` (Insert) | Open completion; with the menu open: next item. For when an input method or the terminal keeps `<C-Space>` |
+| `<C-p>` (Insert) | Open completion; with the menu open: previous item |
 | `<C-e>` (Insert) | Close the completion menu |
 | `<C-b>` (Insert) | Scroll the item's documentation up |
 | `<C-f>` (Insert) | Scroll the item's documentation down |
@@ -700,7 +705,7 @@ There `<Tab>` has two jobs, and the menu comes first:
   nothing. For another item, start with `<Down>`.
 
 `<C-e>` closes a menu you do not want. In a comment or a string, a field opens
-no menu by itself, except for file paths; `<C-Space>` opens it.
+no menu by itself, except for file paths; `<C-n>` or `<C-Space>` opens it.
 
 ### Command line and snippets
 

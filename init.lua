@@ -478,6 +478,10 @@ local KEYS = {
       doc = "Previous item while the menu is open" },
     { "complete.show", "i", "<C-Space>", "Show", family = "completion", scope = "complete",
       doc = "Open completion / toggle its documentation" },
+    { "complete.show_next", "i", "<C-n>", "Show / next", family = "completion", scope = "complete",
+      doc = "Open completion; with the menu open: next item. For when an input method or the terminal keeps `<C-Space>`" },
+    { "complete.show_prev", "i", "<C-p>", "Show / previous", family = "completion", scope = "complete",
+      doc = "Open completion; with the menu open: previous item" },
     { "complete.cancel", "i", "<C-e>", "Cancel", family = "completion", scope = "complete",
       doc = "Close the completion menu" },
     { "complete.doc_up", "i", "<C-b>", "Documentation up", family = "completion", scope = "complete",
@@ -6675,6 +6679,10 @@ package.preload["longhand.plugins"] = function()
           end
           return not in_prose()
         end
+        -- Vim's own completion (<C-x><C-f>, say) keeps <C-n> / <C-p> while its menu is open.
+        local function show_unless_native()
+          if vim.fn.pumvisible() == 0 then return blink.show() end   -- nil when blink's menu is open already
+        end
         blink.setup({
           snippets = { preset = "luasnip" },
           -- Completion keys: <Tab>/<S-Tab> and the arrows select an item; <CR>
@@ -6691,6 +6699,8 @@ package.preload["longhand.plugins"] = function()
             ["complete.down"]      = { "select_next", "fallback" },
             ["complete.up"]        = { "select_prev", "fallback" },
             ["complete.show"]      = { "show", "show_documentation", "hide_documentation" },
+            ["complete.show_next"] = { show_unless_native, "select_next", "fallback" },
+            ["complete.show_prev"] = { show_unless_native, "select_prev", "fallback" },
             ["complete.cancel"]    = { "cancel", "fallback" },
             ["complete.doc_up"]    = { "scroll_documentation_up", "fallback" },
             ["complete.doc_down"]  = { "scroll_documentation_down", "fallback" },
